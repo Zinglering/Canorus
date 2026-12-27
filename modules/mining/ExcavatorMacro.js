@@ -71,7 +71,7 @@ class ExcavatorMacroModule extends ModuleBase {
         this.bindToggleKey();
 
         this.noDelay = false;
-        this.tickDelay = 5;
+        this.tickDelay = 6;
         this.autoWarpCamp = true;
 
         this._inExcavator = false;
@@ -97,8 +97,8 @@ class ExcavatorMacroModule extends ModuleBase {
             'Tick Delay',
             1,
             10,
-            5,
-            (v) => (this.tickDelay = Math.max(1, Math.min(10, Math.floor(Number(v) || 5)))),
+            6,
+            (v) => (this.tickDelay = Math.max(1, Math.min(10, Math.floor(Number(v) || 6)))),
             'Base ticks between clicks inside the Fossil Excavator GUI.'
         );
         this.addToggle(

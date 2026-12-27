@@ -116,7 +116,8 @@ function routeCellAt(x, y, z) {
 // shortcut: farther goals skip Jump Boost planning, raise these if it should plan longer climbs.
 const BOOSTED_MAX_NODES = 2500;
 const BOOSTED_MAX_DISTANCE = 32;
-const BOOSTED_MS_PER_TICK = 3;
+const BOOSTED_MS_PER_TICK = 6;
+const BOOSTED_WAIT_MS = 400; // the native search runs alongside, and nobody wants to stand around for longer than this
 
 // The native search only knows one-block jumps, so with Jump Boost we plan the walk ourselves.
 function createBoostedSearch(start, ends, limits) {
@@ -213,7 +214,14 @@ class SwiftServiceImpl {
             const ends = endPoints.map((p) => toIntTriple(p, false));
             const near = Math.hypot(ends[0][0] - from[0], ends[0][2] - from[2]) <= BOOSTED_MAX_DISTANCE;
             if (!isFly && seed === 0 && limits.level > 0 && near) {
-                this._boosted = { search: createBoostedSearch(from, ends, limits), startNative };
+                startNative();
+                this._boosted = { search: createBoostedSearch(from, ends, limits), until: Date.now() + BOOSTED_WAIT_MS };
+                this._activeSearchId = ++this._searchId;
+                return this._activeSearchId;
+            }
+            // Out of a hole the native search sees no way out of: as far as our own jumps get us.
+            if (opts.escape === true) {
+                this._boosted = { search: createBoostedSearch(from, ends, limits), until: Date.now() + 2500, escape: true };
                 this._activeSearchId = ++this._searchId;
                 return this._activeSearchId;
             }
@@ -285,11 +293,13 @@ class SwiftServiceImpl {
                 const until = Date.now() + BOOSTED_MS_PER_TICK;
                 let found = null;
                 while (!found && Date.now() < until) found = this._boosted.search.step(25);
-                if (!found) return true;
-                const startNative = this._boosted.startNative;
+                const late = Date.now() > this._boosted.until;
+                if (!found && !late) return true;
+                const escape = this._boosted.escape;
                 this._boosted = null;
-                // Too far or unreachable for our search: let the native one have it.
-                if (found.partial || found.path.length === 0) return !!startNative();
+                // Too far or unreachable for our search: the native one has it.
+                if (!found || found.path.length === 0 || (found.partial && !(escape && found.path.length >= 4))) return escape ? false : !!PathManager.isSearching();
+                PathManager.cancelSearch();
                 // Path nodes are floor blocks; the route search works in feet blocks.
                 const path = found.path.map((n) => ({ x: n.x, y: n.y - 1, z: n.z }));
                 this._cachedResult = { searchId: this._activeSearchId, path, keynodes: path, timeMs: 0, nodesExplored: 0, selectedStartIndex: 0, pathFlags: [], keynodeFlags: [], pathSignature: '' };

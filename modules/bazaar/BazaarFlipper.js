@@ -33,6 +33,9 @@ const PATIENCE_H = 0.05; // units ahead of ours that sell within this time do no
 const HOUR = 3600000;
 const MIN = 60000;
 const STACK_16 = ['ENDER_PEARL', 'SNOW_BALL', 'EGG', 'SIGN', 'BUCKET'];
+const STACK_1 = ['CAKE', 'CARROT_STICK', 'POTION'];
+// Items with an id of their own, such as Hot Potato Books, do not stack either, though the list does not call them unstackable.
+const stackOf = (it) => (it.unstackable || it.has_uuid || STACK_1.includes(it.material) ? 1 : STACK_16.includes(it.material) ? 16 : 64);
 
 
 const round1 = (v) => Math.round(v * 10) / 10;
@@ -71,7 +74,7 @@ class BazaarFlipperModule extends MenuMacro {
         this.addSlider('Max Loss When Stuck %', 0, 20, 3, (v) => (this.maxLoss = Number(v) || 0), 'After 3 hours without selling, an offer may go this far below what it cost.', { decimals: 1 });
         this.addSlider('Stop Buying At Loss %', 1, 30, 5, (v) => (this.stopLoss = Number(v) || 5), 'No new buy orders once this session has lost this share of your money.');
         this.addSlider('Click Delay (ms)', 200, 1500, 380, (v) => (this.clickDelay = Number(v) || 380), 'Average time between two clicks. It varies like a person\'s.');
-        this.addTextInput('Never Flip', '', (v) => (this.blacklist = String(v || '').split(',').map(key).filter((n) => n)), 'Item names to leave out, separated by commas.');
+        this.addTextInput('Never Flip', 'Stock of Stonks', (v) => (this.blacklist = String(v || '').split(',').map(key).filter((n) => n)), 'Item names to leave out, separated by commas.');
         this.addToggle('Wind Down', (v) => (this.windDown = !!v), 'Buys nothing new, cancels open buy orders, sells what is left and then stops.', false);
 
         this.items = null; // id -> { name, single }
@@ -165,7 +168,7 @@ class BazaarFlipperModule extends MenuMacro {
         this.failed = 0;
         this.placed = 0;
         this.queue = [];
-        this.idleSince = 0;
+        this.idleSince = Date.now(); // a late answer to the last session may still open the Bazaar
         this.historyFails = 0;
         this.historyPause = 0;
         this.placeAfter = 0;
@@ -271,7 +274,7 @@ class BazaarFlipperModule extends MenuMacro {
                     const it = data.items[i];
                     const name = plain(it.name);
                     if (!it.id || !name) continue;
-                    out[it.id] = { name, stack: it.unstackable ? 1 : STACK_16.includes(it.material) ? 16 : 64 };
+                    out[it.id] = { name, stack: stackOf(it) };
                     seen[name.toLowerCase()] = (seen[name.toLowerCase()] || []).concat(it.id);
                 }
                 this.items = out;
@@ -373,7 +376,7 @@ class BazaarFlipperModule extends MenuMacro {
         const out = [];
         Object.keys(this.products).forEach((id) => {
             const item = this.items[id];
-            if (!item || (this.skip[id] || 0) > now) return;
+            if (!item || item.stack === 1 || Math.max(this.skip[id] || 0, this.skip[id + 'again'] || 0) > now) return; // one per slot fills the inventory at once
             const name = item.name.toLowerCase();
             // Two products of the same name: the search cannot tell them apart.
             if (held[name] || this.byName[name].filter((x) => this.products[x]).length > 1) return;
@@ -558,6 +561,7 @@ class BazaarFlipperModule extends MenuMacro {
         if (now < this.placeAfter) return null; // it could not be placed again
         if (lot.side === 'buy') {
             if (this.blacklist.some((b) => key(lot.name).includes(b))) return 'on the Never Flip list';
+            if (this.items[lot.id] && this.items[lot.id].stack === 1) return 'does not stack';
             const c = this._judge(lot.id, true);
             if (!c) return now - lot.at > 2 * MIN ? 'no longer worth it' : null;
             if (this._beaten(lot)) return 'outbid';
@@ -566,8 +570,13 @@ class BazaarFlipperModule extends MenuMacro {
         }
         // Its goods have to fit back into the inventory.
         const item = this.items[lot.id];
-        if (!item || lot.qty - lot.filled > freeSlots() * item.stack) return null;
-        if (!this._beaten(lot)) return null;
+        if (!item || !this._beaten(lot)) return null;
+        const left = lot.qty - lot.filled;
+        if (left > 36 * item.stack && !lot.told) {
+            lot.told = true;
+            this.message('&eSomebody sells ' + lot.name + ' cheaper, but ' + left + ' of them do not fit into an inventory. That offer has to wait, or you move it by hand.');
+        }
+        if (left > freeSlots() * item.stack) return null;
         const next = round1(topAsk(this.products[lot.id]) - 0.1);
         return next < lot.price && next >= this._floor(lot.cost, lot.listedAt) ? 'undercut' : null;
     }
@@ -662,7 +671,7 @@ class BazaarFlipperModule extends MenuMacro {
                 const n = this.ack.match(/Refunded ([\d,]+)x/i);
                 if (lot.side === 'sell') this._toBag(lot.id, lot.name, (back = n ? coins(n[1]) : lot.qty - (lot.sold || 0)), lot.cost, lot.listedAt);
                 if (why === 'outbid') this.again = { id: lot.id, qty: lot.qty - (lot.claimed || 0) };
-                else if (lot.side === 'buy') this.skip[lot.id] = Date.now() + 20 * MIN;
+                else if (lot.side === 'buy') this.skip[lot.id + 'again'] = Date.now() + 20 * MIN; // what we got of it is still sold
                 this.openCount--;
                 return null;
             }),

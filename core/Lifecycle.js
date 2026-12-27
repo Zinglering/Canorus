@@ -642,9 +642,9 @@ export class ModuleBase {
         return on;
     }
 
-    // Visuals stay the way the user left them. Not the two that take the camera away from the player.
+    // Visuals and Quality of Life stay the way the user left them. Not the two that take the camera away from the player.
     _remembered() {
-        return this.subcategory === 'Visuals' && !this.isMacro && this.name !== 'Freecam' && this.name !== 'Freelook';
+        return ['Visuals', 'Quality of Life'].includes(this.subcategory) && !this.isMacro && this.name !== 'Freecam' && this.name !== 'Freelook';
     }
 
     restoreFromLastTime() {

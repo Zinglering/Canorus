@@ -30,8 +30,8 @@ class FishingHelperModule extends ModuleBase {
         this.petSlot = 10;
         this.slugfishMode = false;
         this.slugfishWaitSec = 20;
-        this.recastDelayTicks = 3;
-        this.reelDelayTicks = 1;
+        this.recastDelayTicks = 6;
+        this.reelDelayTicks = 4;
         this.bobberTimeoutSec = 35;
         this.autoRecastOnTimeout = true;
 
@@ -39,8 +39,8 @@ class FishingHelperModule extends ModuleBase {
         this._bobberCastAt = 0;
         this._biteDelayLeft = -1;
 
-        this.addSlider('Recast Delay (ticks)', 1, 15, 3, (v) => (this.recastDelayTicks = Math.max(1, Math.floor(Number(v) || 3))), 'Ticks to wait after reeling in before casting again.');
-        this.addSlider('Bite Reaction (ticks)', 0, 8, 1, (v) => (this.reelDelayTicks = Math.max(0, Math.floor(Number(v) || 0))), 'Ticks to wait after !!! appears before reeling in.');
+        this.addSlider('Recast Delay (ticks)', 1, 15, 6, (v) => (this.recastDelayTicks = Math.max(1, Math.floor(Number(v) || 6))), 'Ticks to wait after reeling in before casting again.');
+        this.addSlider('Bite Reaction (ticks)', 0, 8, 4, (v) => (this.reelDelayTicks = Math.max(0, Math.floor(Number(v) || 0))), 'Ticks to wait after !!! appears before reeling in.');
         this.addToggle('Auto Recast On Timeout', (v) => (this.autoRecastOnTimeout = !!v), 'Automatically recasts if no bite occurs within Bobber Timeout.', true);
         this.addSlider('Bobber Timeout (s)', 10, 90, 35, (v) => (this.bobberTimeoutSec = Math.max(10, Math.floor(Number(v) || 35))), 'Seconds before recasting a stalled bobber.');
         this.addToggle(

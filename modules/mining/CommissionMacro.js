@@ -109,7 +109,7 @@ class CommissionMacroModule extends ModuleBase {
         this.useV5ForGoblinGlacite = false; // V5 is no longer loaded next to Canorus
         this.hopOnNoSpots = false;
         this.autoClaimMenu = true;
-        this.claimDelayTicks = 3;
+        this.claimDelayTicks = 6;
         this.veinStallSec = 4;
         this.commTimeoutMinutes = 4;
         this.autoRefuelDrill = true;
@@ -172,7 +172,7 @@ class CommissionMacroModule extends ModuleBase {
         this.addToggle('Skip Slayer Commissions', (v) => (this.skipSlayer = !!v), 'Only runs mining commissions and ignores Goblin/Ice Walker/Treasure Hoarder Slayer.', false);
         this.addToggle('Hop Lobby If All Occupied', (v) => (this.hopOnNoSpots = !!v), 'Warps to Hub and back if every vein for your commissions has a player within Avoidance Radius.', false);
         this.addToggle('Auto Claim In Menu', (v) => (this.autoClaimMenu = !!v), 'Automatically clicks completed slots inside the Commissions menu.', true);
-        this.addSlider('Claim Click Delay (ticks)', 1, 12, 3, (v) => (this.claimDelayTicks = Math.max(1, Math.min(12, Math.floor(Number(v) || 3)))), 'Ticks to wait between commission claim clicks.');
+        this.addSlider('Claim Click Delay (ticks)', 1, 12, 6, (v) => (this.claimDelayTicks = Math.max(1, Math.min(12, Math.floor(Number(v) || 6)))), 'Ticks to wait between commission claim clicks.');
         this.addSlider('Vein Relocate Delay (s)', 2, 12, 4, (v) => (this.veinStallSec = Math.max(2, Math.min(12, Math.floor(Number(v) || 4)))), 'Seconds with no blocks in reach before moving to another vein waypoint.');
         this.addSlider('Commission Timeout (min)', 2, 15, 4, (v) => (this.commTimeoutMinutes = Math.max(2, Math.min(15, Math.floor(Number(v) || 4)))), 'Failsafe: if a commission is not finished within this many minutes, /warp forge and restart Commission Macro.');
         this.addToggle('Auto Refuel Drill', (v) => (this.autoRefuelDrill = !!v), 'Automatically pauses Commission Macro, buys fuel if needed, refuels your drill, and resumes when fuel runs out.', true);
@@ -197,14 +197,6 @@ class CommissionMacroModule extends ModuleBase {
             this._beginClaiming();
         });
         this.render3D(() => this._render());
-
-        BaseProfile.onChange((preset) => {
-            if (!preset || !preset.commission) return;
-            const c = preset.commission;
-            if (Number.isFinite(c.forgeWarpMinDist)) this.forgeWarpMinDist = c.forgeWarpMinDist;
-            if (Number.isFinite(c.veinStallSec)) this.veinStallSec = c.veinStallSec;
-            if (Number.isFinite(c.claimDelayTicks)) this.claimDelayTicks = c.claimDelayTicks;
-        });
     }
 
     onEnable() {

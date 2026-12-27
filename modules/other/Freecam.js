@@ -8,7 +8,7 @@ class FreecamModule extends ModuleBase {
     constructor() {
         super({
             name: 'Freecam',
-            subcategory: 'Visuals',
+            subcategory: 'Quality of Life',
             description: 'Detach camera and fly freely around the world.',
             tooltip: 'Uses WASD + Space/Shift to fly camera independently of your player.',
             theme: '#5fb0ff',

@@ -1,7 +1,6 @@
 // V6 Pathfinder & Movement Settings: global customization panel for PathfinderService lookahead,
 // spline steering, jump behavior, stuck recovery, and 3D path visualization.
 
-import { BaseProfile } from '../../config/BaseProfile';
 import { ModuleBase } from '../../core/Lifecycle';
 import { PathfinderService } from '../../navigation/PathfinderService';
 
@@ -23,7 +22,7 @@ class PathfinderSettingsModuleImpl extends ModuleBase {
             'Camera Lookahead (blk)',
             2.0,
             10.0,
-            5.5,
+            5.6,
             (v) => PathfinderService.configure({ lookaheadDistance: Number(v) }),
             'How many blocks ahead along the spline the camera looks while walking.',
             { decimals: 1 }
@@ -32,28 +31,10 @@ class PathfinderSettingsModuleImpl extends ModuleBase {
             'Steer Lookahead (blk)',
             0.8,
             3.5,
-            1.35,
+            1.6,
             (v) => PathfinderService.configure({ steerLookahead: Number(v) }),
             'Forward node distance used to steer WASD movement smoothly over jumps.',
             { decimals: 2 }
-        );
-        this.addSlider(
-            'Spline Filter Blend',
-            0.08,
-            0.7,
-            0.22,
-            (v) => PathfinderService.configure({ splineBlend: Number(v) }),
-            'Lower values give smoother camera sweep; higher values track corners faster.',
-            { decimals: 2 }
-        );
-        this.addSlider(
-            'Walk Camera Deadzone',
-            0.0,
-            4.5,
-            2.0,
-            (v) => PathfinderService.configure({ walkDeadzone: Number(v) }),
-            'Degrees of angular deadzone while walking to eliminate side-to-side wobble.',
-            { decimals: 1 }
         );
         this.addSlider(
             'Node Reach Radius',
@@ -137,7 +118,7 @@ class PathfinderSettingsModuleImpl extends ModuleBase {
             'AOTE Blink While Pathing',
             (v) => PathfinderService.configure({ aoteBlinkEnabled: !!v }),
             'Automatically right-clicks Aspect of the End / Void (Instant Transmission) along straight, clear path stretches without stopping.',
-            true
+            false
         );
         this.addSlider(
             'AOTE Min Goal Dist (blk)',
@@ -151,8 +132,8 @@ class PathfinderSettingsModuleImpl extends ModuleBase {
             'AOTE Blink Cooldown (ms)',
             200,
             1500,
-            450,
-            (v) => PathfinderService.configure({ aoteCooldownMs: Math.max(200, Math.min(1500, Math.floor(Number(v) || 450))) }),
+            600,
+            (v) => PathfinderService.configure({ aoteCooldownMs: Math.max(200, Math.min(1500, Math.floor(Number(v) || 600))) }),
             'Minimum milliseconds between consecutive AOTE Instant Transmission blinks.'
         );
         this.addToggle(
@@ -167,19 +148,6 @@ class PathfinderSettingsModuleImpl extends ModuleBase {
             'Draws lookahead waypoint markers along the active walk path.',
             true
         );
-
-        BaseProfile.onChange((preset) => {
-            if (!preset) return;
-            const p = preset.pathfinder || {};
-            PathfinderService.configure({
-                lookaheadDistance: Number.isFinite(p.lookaheadDistance) ? p.lookaheadDistance : preset.pathLookahead,
-                steerLookahead: p.steerLookahead,
-                splineBlend: p.splineBlend,
-                aoteBlinkEnabled: p.aoteBlinkEnabled,
-                aoteCooldownMs: p.aoteCooldownMs,
-                sprintEnabled: p.sprintEnabled,
-            });
-        });
     }
 }
 

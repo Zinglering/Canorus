@@ -1,6 +1,5 @@
 // V6 Failsafes configuration module: exposes FailsafeManager & AlertUtils settings in /v6.
 
-import { BaseProfile } from '../config/BaseProfile';
 import { ModuleBase } from '../core/Lifecycle';
 import { FailsafeManager } from '../failsafes/FailsafeManager';
 import { AlertUtils } from '../services/AlertUtils';
@@ -115,11 +114,6 @@ class FailsafesSettingsModule extends ModuleBase {
             'Displays the full-screen alert overlay banner when triggered.',
             true
         );
-
-        BaseProfile.onChange((preset) => {
-            const avgTicks = Math.round((preset.failsafeReactionMinTicks + preset.failsafeReactionMaxTicks) / 2);
-            FailsafeManager.configure({ reactionDelayMs: avgTicks * 50 });
-        });
     }
 }
 

@@ -27,7 +27,7 @@ class CancelInteractModule extends ModuleBase {
     constructor() {
         super({
             name: 'Cancel Interact',
-            subcategory: 'Other',
+            subcategory: 'Quality of Life',
             description: 'Cancels block interactions when throwing Ender Pearls.',
             tooltip: 'Allows pearl throws against non-interactive blocks.',
             theme: '#7c90db',

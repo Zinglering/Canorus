@@ -767,10 +767,7 @@ class FastEtherwarpServiceImpl {
                     this._finishRun(true, 'arrived');
                     return;
                 }
-                const pid = BaseProfile.getPresetId();
-                const isRelaxed = pid === 'lax' || pid === 'stealth';
-                // Minimum 2-4 ticks between hops normally; 10-12 ticks on relaxed (Lax/Stealth) profiles
-                this._hopCooldownTicks = isRelaxed ? 10 + Math.floor(Math.random() * 3) : 2 + Math.floor(Math.random() * 3);
+                this._hopCooldownTicks = 10 + Math.floor(Math.random() * 3);
                 this._hopIndex++;
                 this._sneakTicksWaited = 0;
                 this._state = EW_STATE.PREPARING;
@@ -825,17 +822,12 @@ class FastEtherwarpServiceImpl {
         const runId = this._run.id;
         this._state = EW_STATE.AIMING_HOP;
         this._aimDeadlineMs = Date.now() + 2500;
-        const pid = BaseProfile.getPresetId();
-        const isRelaxed = pid === 'lax' || pid === 'stealth';
-
         RotationController.lookAtAngles(this._rotToken, angles.yaw, angles.pitch, {
             instant: false,
             smooth: true,
-            speed: isRelaxed
-                ? Math.max(680, BaseProfile.getRotationSpeed() * 1.9)
-                : Math.max(950, BaseProfile.getRotationSpeed() * 2.1),
-            responsiveness: isRelaxed ? 12.0 : 16.0,
-            damping: isRelaxed ? 26.0 : 28.0,
+            speed: BaseProfile.getRotationSpeed() * 1.9,
+            responsiveness: 12.0,
+            damping: 26.0,
             deadzone: 0,
             precision: 0.25,
             onComplete: () => {

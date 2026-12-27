@@ -118,7 +118,7 @@ class GemstoneMacroModule extends ModuleBase {
             this._targetBlock = null;
         }, 'Choose whether to mine full glass blocks, panes, or prioritize one first.');
         this.addSlider('Mine Reach', 3.0, 5.5, 4.5, (v) => (this.reach = Math.max(3, Math.min(5.5, Number(v) || 4.5))), 'Maximum gemstone mining reach in blocks.', { decimals: 1 });
-        this.addSlider('Rotation Speed Mult', 0.5, 2.5, 1.0, (v) => (this.rotSpeedMult = Math.max(0.5, Math.min(2.5, Number(v) || 1.0))), 'Rotation speed multiplier relative to global preset.', { decimals: 2 });
+        this.addSlider('Rotation Speed Mult', 0.5, 2.5, 1.0, (v) => (this.rotSpeedMult = Math.max(0.5, Math.min(2.5, Number(v) || 1.0))), 'How fast the Gemstone Macro turns, against the usual speed.', { decimals: 2 });
         this.addSlider('Waypoint Settle (ticks)', 0, 20, 4, (v) => (this.dwellTicks = Math.max(0, Math.min(20, Math.floor(Number(v) || 0)))), 'Ticks to pause after arriving at a waypoint before moving on if empty.');
         this.addToggle('Etherwarp Between Nodes', (v) => (this.useEtherwarp = !!v), 'Use FastEtherwarpService instead of walking between waypoints.', true);
         this.addToggle('Auto Pickaxe Ability', (v) => (this.autoAbility = !!v), 'Triggers pickaxe ability cleanly (2-tick release -> right-click) when ready.', true);
@@ -374,6 +374,7 @@ class GemstoneMacroModule extends ModuleBase {
                 }
                 RotationController.updateVector(rotTok, aim, {
                     speed: BaseProfile.getRotationSpeed() * this.rotSpeedMult,
+                    glide: 23, // from gem to gem in one swing
                     smooth: true,
                     deadzone: 0.45,
                     continuous: true,

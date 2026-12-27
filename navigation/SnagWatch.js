@@ -11,8 +11,6 @@ export function createSnagWatch() {
     let held = null; // { keys, until }
     let count = 0;
     let at = null; // where and when it was stuck last
-    let side = 0; // -1 left, 1 right: the last one pressed
-    let sideAt = 0;
 
     const watch = {
         // Call every tick with the keys that were pressed to get somewhere.
@@ -52,16 +50,6 @@ export function createSnagWatch() {
         held(now) {
             if (held && now >= held.until) held = null;
             return held ? held.keys : null;
-        },
-        // Left straight to right is what trembling looks like: in between it goes straight ahead for a moment.
-        steady(now, keys) {
-            const want = keys.a ? -1 : keys.d ? 1 : 0;
-            if (want && side && want !== side && now - sideAt < 250) return Object.assign({}, keys, { a: false, d: false, w: keys.w || !keys.s });
-            if (want) {
-                side = want;
-                sideAt = now;
-            }
-            return keys;
         },
         reset() {
             trail = [];

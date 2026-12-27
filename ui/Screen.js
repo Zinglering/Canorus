@@ -311,11 +311,10 @@ export class Screen {
         if (!disabled) this.hit(rect, fn);
     }
 
-    // One of several views. As many lines as `width` asks for; returns the y below them, and `hoverTab` is the one under the mouse.
+    // One of several views. As many lines as `width` asks for; returns the y below them.
     tabs(x, y, names, selected, fn, width) {
         let at = x;
         let line = y;
-        this.hoverTab = null;
         names.forEach((name) => {
             const w = getTextWidth(name, FontSizes.BODY, true) + 18;
             if (at > x && at + w > x + width) {
@@ -325,7 +324,6 @@ export class Screen {
             const rect = { x: at, y: line, width: w, height: 19 };
             const on = name === selected;
             const f = this.fade('tab ' + name, this.over(rect));
-            if (this.over(rect)) this.hoverTab = name;
             if (on || f) drawRound(rect.x, line, w, 19, 9.5, on ? THEME.border : faded('hover', f));
             drawCentered(name, at + w / 2, line + 9.5, FontSizes.BODY, on ? THEME.text : THEME.muted, on);
             this.hit(rect, () => fn(name));

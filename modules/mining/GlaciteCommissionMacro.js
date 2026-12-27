@@ -21,6 +21,7 @@ import { ModuleBase, v6Log } from '../../core/Lifecycle';
 import { HotbarController, MovementController, RotationController } from '../../core/Navigation';
 import { FastEtherwarpService } from '../../navigation/FastEtherwarpService';
 import { PathfinderService } from '../../navigation/PathfinderService';
+import { BlockPicker } from '../../services/BlockPicker';
 import { EliteVisuals } from '../../services/EliteVisuals';
 import { showNotification } from '../../services/NotificationManager';
 import { WorldInfo } from '../../services/WorldInfo';
@@ -58,7 +59,7 @@ const CAMP_ENTRANCE_HOPS = {
 const MATERIAL_VERIFY_REGS = {
     Glacite: ['minecraft:packed_ice'],
     Umber: ['minecraft:terracotta', 'minecraft:brown_terracotta', 'minecraft:smooth_red_sandstone'],
-    Tungsten: ['minecraft:clay', 'minecraft:cobblestone'],
+    Tungsten: ['minecraft:clay', 'minecraft:infested_cobblestone'],
     Peridot: ['minecraft:green_stained_glass', 'minecraft:green_stained_glass_pane'],
     Aquamarine: ['minecraft:blue_stained_glass', 'minecraft:blue_stained_glass_pane'],
     Onyx: ['minecraft:black_stained_glass', 'minecraft:black_stained_glass_pane'],
@@ -96,6 +97,34 @@ function countLoadedTargetBlocksNear(wp, material, boxRadius) {
     } catch (error) {
         return -1;
     }
+}
+
+// The block to look at while walking up to a vein: the nearest one with an open side, seen from where the walk ends. Clay before cobblestone.
+function pickVeinBlock(node, material) {
+    const types = MATERIAL_VERIFY_TYPES[material];
+    if (!types || types.length === 0) return null;
+    const world = getRawWorld();
+    const eye = { x: node.x + 0.5, y: node.y + 2.62, z: node.z + 0.5 };
+    const search = (list) => {
+        const found = World.getBlocksInBox(node.x - 4, node.y - 1, node.z - 4, node.x + 4, node.y + 5, node.z + 4, list);
+        const count = !found ? 0 : typeof found.length === 'number' ? found.length : Number(found.size());
+        let best = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < count; i++) {
+            const b = typeof found.length === 'number' ? found[i] : found.get(i);
+            const x = Math.floor(b.x);
+            const y = Math.floor(b.y);
+            const z = Math.floor(b.z);
+            const d = dist3(eye.x, eye.y, eye.z, x + 0.5, y + 0.5, z + 0.5);
+            if (d >= bestDist || y < node.y + 1) continue;
+            const open = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]].some((s) => isPosPassable(world, x + s[0], y + s[1], z + s[2]));
+            if (!open) continue;
+            best = { x, y, z };
+            bestDist = d;
+        }
+        return best;
+    };
+    return (material === 'Tungsten' && search(types.slice(0, 1))) || search(types);
 }
 
 function compareScoredVeins(a, b) {
@@ -242,7 +271,7 @@ class GlaciteCommissionMacroModule extends ModuleBase {
         this.avoidanceRadius = 10;
         this.autoWarpCamp = true;
         this.veinStallSec = 4;
-        this.claimDelayTicks = 3;
+        this.claimDelayTicks = 6;
         this.commTimeoutMinutes = 5;
         this.autoRefuelDrill = true;
         this.autoSellFullInv = true;
@@ -334,8 +363,8 @@ class GlaciteCommissionMacroModule extends ModuleBase {
             'Claim Click Delay (ticks)',
             1,
             12,
-            3,
-            (v) => (this.claimDelayTicks = Math.max(1, Math.min(12, Math.floor(Number(v) || 3)))),
+            6,
+            (v) => (this.claimDelayTicks = Math.max(1, Math.min(12, Math.floor(Number(v) || 6)))),
             'Ticks to wait between commission claim clicks.'
         );
         this.addSlider(
@@ -792,9 +821,24 @@ class GlaciteCommissionMacroModule extends ModuleBase {
                 onDone(false, 'pf_lease_denied');
                 return;
             }
+            // Up to a vein in one go: the eyes are on it before we are there, and mining begins as soon as it is in reach.
+            const material = purpose === 'EMISSARY' || !this._currentTask ? null : this._currentTask.material;
+            this._facing = null;
             PathfinderService.findPath(this._pfToken, navGoals, {
                 arrivalRadius: purpose === 'EMISSARY' ? 2.2 : 2.5,
                 chunked: true,
+                lookAt: material
+                    ? (node) => {
+                          this._facing = pickVeinBlock(node, material);
+                          return this._facing ? { x: this._facing.x + 0.5, y: this._facing.y + 0.5, z: this._facing.z + 0.5 } : null;
+                      }
+                    : null,
+                until: () => {
+                    const b = this._facing;
+                    if (!b) return false;
+                    const reach = Math.min(4.2, Number((this._isGemstoneTask(this._currentTask) ? GemstoneMacro : MiningBot).reach) || 4.2);
+                    return dist3(Number(Player.getX()), Number(Player.getY()) + 1.62, Number(Player.getZ()), b.x + 0.5, b.y + 0.5, b.z + 0.5) <= reach - 0.2 && BlockPicker.hasLineOfSight(b);
+                },
             })
                 .then((res) => {
                     if (travelGen !== this._travelGen) return;
@@ -913,6 +957,7 @@ class GlaciteCommissionMacroModule extends ModuleBase {
 
         this._veinScanningSince = 0;
         this._veinMovingSince = 0;
+        this._minesSince = Date.now();
         this.setState(STATE.MINING);
 
         if (this._isGemstoneTask(this._currentTask)) {
@@ -933,6 +978,9 @@ class GlaciteCommissionMacroModule extends ModuleBase {
                 MiningBot.toggle(true, { parentOwner: this.name });
             }
         }
+        // Begin with the block we are already looking at: the miners like what is next to the last one.
+        if (this._facing) this._getActiveMiner()._lastBroken = this._facing;
+        this._facing = null;
     }
 
     _hasAnyCompletedCommission() {
@@ -1122,7 +1170,9 @@ class GlaciteCommissionMacroModule extends ModuleBase {
             return;
         }
 
-        // Relocate to another vein immediately once the local vein is depleted (or miner fails on remaining stray blocks)
+        // Relocate to another vein immediately once the local vein is depleted (or miner fails on remaining stray blocks).
+        // Not in the first moment: we arrive on the run, and the miner picks nothing before we stand.
+        if (Date.now() - this._minesSince < 800) return;
         if (miner.enabled && this._currentTask && this._currentTask.waypoints.length > 1) {
             const now = Date.now();
             const isGem = this._isGemstoneTask(this._currentTask);
@@ -1137,7 +1187,7 @@ class GlaciteCommissionMacroModule extends ModuleBase {
             } else if (isScanning) {
                 this._veinMovingSince = 0;
                 if (!this._veinScanningSince) this._veinScanningSince = now;
-                if (now - this._veinScanningSince >= 250) shouldRelocate = true;
+                if (now - this._veinScanningSince >= 100) shouldRelocate = true;
             } else if (isMovingVein) {
                 this._veinScanningSince = 0;
                 if (!this._veinMovingSince) this._veinMovingSince = now;

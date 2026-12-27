@@ -42,7 +42,7 @@ class AutoCombineModule extends ModuleBase {
         this.bindToggleKey();
 
         this.enableLevelTenBooks = false;
-        this.actionDelayTicks = 3;
+        this.actionDelayTicks = 6;
         this.first = null;
         this.second = null;
         this.pendingDelay = 0;
@@ -60,9 +60,9 @@ class AutoCombineModule extends ModuleBase {
             'Action Delay (ticks)',
             1,
             10,
-            3,
+            6,
             (value) => {
-                this.actionDelayTicks = Math.max(1, Math.floor(Number(value) || 3));
+                this.actionDelayTicks = Math.max(1, Math.floor(Number(value) || 6));
             },
             'Ticks to wait between anvil clicks.'
         );

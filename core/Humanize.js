@@ -8,8 +8,9 @@ export const humanTicks = (ticks) => Math.round(ticks * between(0.85, 1.5));
 
 // Per-turn style. Very fast turns (parkour steering) are deliberate, so they stay straight and immediate.
 export function turnStyle(enabled, speed) {
-    if (!enabled || speed >= 600) return { pace: 1, arc: 0, reactMs: 0 };
-    return { pace: between(0.85, 1.15), arc: between(-0.35, 0.35), reactMs: between(30, 110) };
+    if (!enabled) return { pace: 1, arc: 0, skew: 0, reactMs: 0 };
+    if (speed >= 600) return { pace: 1, arc: 0, skew: between(-0.06, 0.06), reactMs: 0 };
+    return { pace: between(0.88, 1.15), arc: between(-0.35, 0.35), skew: between(-0.12, 0.12), reactMs: between(15, 60) };
 }
 
 // Bends the heading by up to `arc` radians; the bend fades near the target, so it always lands.

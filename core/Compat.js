@@ -478,10 +478,11 @@ export function setMinecraftCursorGuiPos(guiX, guiY) {
     return false;
 }
 
-export function getContainerSlotGuiCenter(slotIndex) {
+// gui: the open screen, for callers that have it at hand.
+export function getContainerSlotGuiCenter(slotIndex, gui) {
     try {
         const mc = getMinecraft();
-        const screen = mc ? mc.screen : null;
+        const screen = gui || (mc ? mc.screen : null);
         if (!screen) return null;
 
         let leftPos = NaN;

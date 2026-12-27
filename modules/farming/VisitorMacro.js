@@ -21,14 +21,14 @@ class VisitorMacroModule extends ModuleBase {
 
         this.autoAccept = true;
         this.declineIfMissing = false;
-        this.clickDelayTicks = 3;
+        this.clickDelayTicks = 6;
         this.notifyOnAction = false;
         this._inFlight = false;
         this._delayTicks = 0;
 
         this.addToggle('Auto Accept Affordable', (v) => (this.autoAccept = !!v), 'Automatically clicks Accept Offer when you have the required items.', true);
         this.addToggle('Decline If Missing Items', (v) => (this.declineIfMissing = !!v), 'Automatically clicks Refuse Offer if you lack required items.', false);
-        this.addSlider('Click Delay (ticks)', 1, 15, 3, (v) => (this.clickDelayTicks = Math.max(1, Math.floor(Number(v) || 3))), 'Tick delay after clicking a Visitor offer button.');
+        this.addSlider('Click Delay (ticks)', 1, 15, 6, (v) => (this.clickDelayTicks = Math.max(1, Math.floor(Number(v) || 6))), 'Tick delay after clicking a Visitor offer button.');
         this.addToggle('Chat Log Actions', (v) => (this.notifyOnAction = !!v), 'Prints a chat message when accepting or declining a Visitor.', false);
 
         this.on('tick', () => this._onTick());

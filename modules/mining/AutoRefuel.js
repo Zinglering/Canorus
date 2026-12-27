@@ -131,7 +131,7 @@ class AutoRefuelModule extends ModuleBase {
         this.maxFuelSpend = 500000;
         this.bzClickDelayTicks = 12;
         this.warpForgeForNpc = true;
-        this.clickDelayTicks = 5;
+        this.clickDelayTicks = 6;
         this.pauseResumeMacros = true;
 
         this._refuelState = STATE.IDLE;
@@ -232,9 +232,9 @@ class AutoRefuelModule extends ModuleBase {
             'Click Delay (ticks)',
             2,
             12,
-            5,
+            6,
             (v) => {
-                this.clickDelayTicks = Math.max(2, Math.min(12, Math.floor(Number(v) || 5)));
+                this.clickDelayTicks = Math.max(2, Math.min(12, Math.floor(Number(v) || 6)));
             },
             'Ticks to wait between GUI clicks inside Abiphone and Drill Anvil.'
         );

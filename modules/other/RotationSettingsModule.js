@@ -1,6 +1,5 @@
 // V6 Rotation Settings: global customization panel for RotationController curves, speeds, damping, deadzone, and pitch scaling.
 
-import { BaseProfile } from '../../config/BaseProfile';
 import { ModuleBase } from '../../core/Lifecycle';
 import { ROTATION_CURVE_MODES, RotationController } from '../../core/Navigation';
 
@@ -21,8 +20,8 @@ class RotationSettingsModuleImpl extends ModuleBase {
         this.addDropdown(
             'Rotation Curve',
             ROTATION_CURVE_MODES,
-            0,
-            (_idx, label) => RotationController.configure({ curveMode: String(label || 'Overdamped Smooth') }),
+            5,
+            (_idx, label) => RotationController.configure({ curveMode: String(label || 'Variable Distance') }),
             'Angular motion profile used for all camera turns.'
         );
         this.addSlider(
@@ -38,7 +37,7 @@ class RotationSettingsModuleImpl extends ModuleBase {
             'Max Rotation Speed',
             120,
             1500,
-            900,
+            1200,
             (v) => RotationController.configure({ maxSpeed: Number(v) }),
             'Hard upper cap in degrees/sec for camera turns.'
         );
@@ -55,9 +54,9 @@ class RotationSettingsModuleImpl extends ModuleBase {
             'Angular Damping',
             6.0,
             40.0,
-            22.0,
+            24.0,
             (v) => RotationController.configure({ damping: Number(v) }),
-            'Higher damping gives tighter settling; lower gives softer glide.',
+            'Overdamped Smooth only: higher settles tighter, lower glides softer.',
             { decimals: 1 }
         );
         this.addSlider(
@@ -73,7 +72,7 @@ class RotationSettingsModuleImpl extends ModuleBase {
             'Deadzone (deg)',
             0.0,
             4.0,
-            0.0,
+            0.35,
             (v) => RotationController.configure({ deadzone: Number(v) }),
             'Minimum global angle difference before rotating.',
             { decimals: 1 }
@@ -113,16 +112,6 @@ class RotationSettingsModuleImpl extends ModuleBase {
             'Freezes automated camera movement while any container or menu is open.',
             true
         );
-
-        BaseProfile.onChange((preset) => {
-            if (!preset || !preset.rotation) return;
-            RotationController.configure({
-                speedMultiplier: preset.rotation.speedMultiplier,
-                curveMode: preset.rotation.curveMode,
-                responsiveness: preset.rotation.responsiveness,
-                deadzone: preset.rotation.deadzone,
-            });
-        });
     }
 }
 

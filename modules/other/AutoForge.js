@@ -42,7 +42,7 @@ class AutoForgeModule extends ModuleBase {
 
         this.targetItem = 'Refined Titanium';
         this.processCategory = 'Refining';
-        this.clickDelayTicks = 3;
+        this.clickDelayTicks = 6;
         this.autoClaimCompleted = true;
         this.autoStartEmpty = true;
         this._delayTicks = 0;
@@ -64,7 +64,7 @@ class AutoForgeModule extends ModuleBase {
             },
             'Category inside the Select Process menu.'
         );
-        this.addSlider('Click Delay (ticks)', 1, 12, 3, (v) => (this.clickDelayTicks = Math.max(1, Math.floor(Number(v) || 3))), 'Minimum tick delay between Forge GUI clicks.');
+        this.addSlider('Click Delay (ticks)', 1, 12, 6, (v) => (this.clickDelayTicks = Math.max(1, Math.floor(Number(v) || 6))), 'Minimum tick delay between Forge GUI clicks.');
         this.addToggle('Auto Claim Completed', (v) => (this.autoClaimCompleted = !!v), 'Automatically claims finished Forge slots.', true);
         this.addToggle('Auto Start Empty Slots', (v) => (this.autoStartEmpty = !!v), 'Automatically refills empty Forge slots with Item To Forge.', true);
 

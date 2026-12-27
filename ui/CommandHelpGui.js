@@ -37,18 +37,6 @@ export const OSSM_COMMANDS = [
         runnable: true,
     },
     {
-        id: 'profile',
-        usage: '/oss profile <name>',
-        aliases: '/oss preset <name>',
-        category: 'CORE',
-        summary: 'Switches to another profile: how fast and how careful all macros behave.',
-        args: [
-            { name: '<name>', desc: 'Profile ID: lax, balanced, grinder, stealth, comm_rush, or turbo.' },
-        ],
-        examples: ['/oss profile balanced', '/oss profile stealth', '/oss profile turbo'],
-        runnable: false,
-    },
-    {
         id: 'toggle',
         usage: '/oss toggle <module>',
         aliases: '/oss t <module>',

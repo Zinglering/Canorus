@@ -9,7 +9,7 @@ class LeftClickEtherwarpModule extends ModuleBase {
     constructor() {
         super({
             name: 'Leftclick Etherwarp',
-            subcategory: 'Other',
+            subcategory: 'Quality of Life',
             description: 'Etherwarps when you left-click with an Aspect of the Void or End.',
             tooltip: 'Sneaks for a moment and right-clicks for you.',
             theme: '#a855f7',

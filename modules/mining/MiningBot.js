@@ -79,6 +79,7 @@ for (let gi = 0; gi < GROUP_NAMES.length; gi++) {
     }
     MATERIAL_BLOCK_TYPES[gName] = btArr;
 }
+const CLAY = [new BlockType('minecraft:clay')];
 const GRAY_MITHRIL_BLOCK_TYPES = [new BlockType('minecraft:gray_wool'), new BlockType('minecraft:cyan_terracotta')];
 const TARGET_COLOR = new RenderColor(56, 189, 248, 220);
 const APPROACH_COLOR = new RenderColor(250, 204, 21, 190);
@@ -242,7 +243,7 @@ function findBestVisibleFacePoint(bx, by, bz, maxReach, excludedPoints) {
     return bestPoint;
 }
 
-function findVerifiedAimPoint(bx, by, bz, maxReach, preferredPoint, excludedPoints) {
+export function findVerifiedAimPoint(bx, by, bz, maxReach, preferredPoint, excludedPoints) {
     const world = getRawWorld();
     const rawPlayer = getRawPlayer();
     const eye = getEyePos();
@@ -388,6 +389,8 @@ export function findStandableSpotsNearBlock(bx, by, bz, reach) {
     return out;
 }
 
+const FAST_SPEED = 0.2; // the speed attribute: 0.1 is a plain player, 0.2 is 200% speed
+
 class MiningBotModule extends ModuleBase {
     constructor() {
         super({
@@ -404,13 +407,13 @@ class MiningBotModule extends ModuleBase {
         this.materialGroup = 'Mithril';
         this.pickAlgorithm = 'Global Default';
         this.aimPointMode = 'Visible Face';
-        this.reach = 4.5;
+        this.reach = 4.2;
         this.veinMovement = true;
         this.activeMiningMove = true;
-        this.sneakMode = 'While Moving';
+        this.sneakMode = 'At High Speed';
         this.sneakHoldTicks = 40;
         this.idealMiningDist = 2.3;
-        this.moveRhythmTicks = 24;
+        this.moveRhythmTicks = 55;
         this.approachRadius = 18;
         this.usePathfinderForFar = true;
         this.precisionMiner = true;
@@ -419,7 +422,7 @@ class MiningBotModule extends ModuleBase {
         this.verifyLineOfSight = true;
         this.avoidFeetBlock = true;
         this.autoEquipTool = true;
-        this.rotSpeedMult = 1.1;
+        this.rotSpeedMult = 1.0;
         this.stallTimeoutTicks = 70;
         this.autoAbility = true;
         this.blueCheeseSwap = true;
@@ -470,25 +473,15 @@ class MiningBotModule extends ModuleBase {
         this.addDropdown('Aim Point Mode', MODULE_AIM_POINT_OPTIONS, 3, (_i, lbl) => {
             this.aimPointMode = String(lbl || 'Visible Face');
         }, 'Preferred point on each block to aim toward (Visible Face recommended).');
-        this.addSlider('Mine Reach', 3.0, 5.2, 4.5, (v) => (this.reach = Math.max(3, Math.min(5.2, Number(v) || 4.5))), 'Maximum mining reach in blocks.', { decimals: 1 });
+        this.addSlider('Mine Reach', 3.0, 5.2, 4.2, (v) => (this.reach = Math.max(3, Math.min(5.2, Number(v) || 4.2))), 'Maximum mining reach in blocks.', { decimals: 1 });
         this.addToggle('Vein Movement', (v) => (this.veinMovement = !!v), 'Automatically walks and paths toward nearby veins whenever no blocks are in reach.', true);
         this.addToggle('Active Mining Movement', (v) => (this.activeMiningMove = !!v), 'Dynamically shifts and steps forward, backward, and sideways while mining to keep optimal spacing.', true);
-        this.addDropdown('Sneak Mode', ['While Moving', 'Always While Mining', 'Off'], 0, (_i, lbl) => {
-            this.sneakMode = String(lbl || 'While Moving');
-        }, 'Controls shifting while mining: While Moving holds shift cleanly across vein steps; Always holds shift continuously.');
+        this.addDropdown('Sneak Mode', ['While Moving', 'Always While Mining', 'At High Speed', 'Off'], 2, (_i, lbl) => {
+            this.sneakMode = String(lbl || 'At High Speed');
+        }, 'Controls shifting while mining: While Moving on every step along the vein, Always all the time, At High Speed on every step once you are faster than 200%.');
         this.addSlider('Sneak Hold Duration (ticks)', 15, 120, 40, (v) => (this.sneakHoldTicks = Math.max(15, Math.min(120, Math.floor(Number(v) || 40)))), 'How long to stay crouched after shifting while mining (20 ticks = 1s) so it holds smoothly instead of quick tapping.');
         this.addSlider('Ideal Mining Distance', 1.5, 3.3, 2.3, (v) => (this.idealMiningDist = Math.max(1.5, Math.min(3.3, Number(v) || 2.3))), 'Preferred standoff distance from the block being mined (steps back if closer, forward if further).', { decimals: 1 });
-        this.addSlider('Move Rhythm (ticks)', 12, 60, 24, (v) => (this.moveRhythmTicks = Math.max(12, Math.min(60, Math.floor(Number(v) || 24)))), 'How often to trigger short forward/back/strafe micro-repositioning steps while mining.');
-
-        BaseProfile.onChange((preset) => {
-            if (!preset || !preset.mining) return;
-            const m = preset.mining;
-            if (Number.isFinite(m.reach)) this.reach = m.reach;
-            if (Number.isFinite(m.rotSpeedMult)) this.rotSpeedMult = m.rotSpeedMult;
-            if (typeof m.sneakMode === 'string') this.sneakMode = m.sneakMode;
-            if (Number.isFinite(m.sneakHoldTicks)) this.sneakHoldTicks = m.sneakHoldTicks;
-            if (Number.isFinite(m.moveRhythmTicks)) this.moveRhythmTicks = m.moveRhythmTicks;
-        });
+        this.addSlider('Move Rhythm (ticks)', 12, 60, 55, (v) => (this.moveRhythmTicks = Math.max(12, Math.min(60, Math.floor(Number(v) || 55)))), 'How often to trigger short forward/back/strafe micro-repositioning steps while mining.');
         this.addSlider('Approach Scan Radius', 6, 32, 18, (v) => (this.approachRadius = Math.max(6, Math.min(32, Math.floor(Number(v) || 18)))), 'How far to scan for nearby veins to walk toward.');
         this.addToggle('Pathfind Distant Veins', (v) => (this.usePathfinderForFar = !!v), 'Uses PathfinderService when the next vein is further than 6.5 blocks or vertically offset.', true);
         this.addToggle('Precision Miner Particles', (v) => (this.precisionMiner = !!v), 'Tracks Precision Miner CRIT / HAPPY_VILLAGER particles for +30% mining speed.', true);
@@ -497,7 +490,7 @@ class MiningBotModule extends ModuleBase {
         this.addToggle('Strict Visible Face Check', (v) => (this.verifyLineOfSight = !!v), 'Ray-clips every block face before targeting so you never mine into an obstructing block.', true);
         this.addToggle('Avoid Feet Block', (v) => (this.avoidFeetBlock = !!v), 'Never mines the support block directly underneath your feet.', true);
         this.addToggle('Auto Equip Drill/Pickaxe', (v) => (this.autoEquipTool = !!v), 'Automatically selects your Drill, Gauntlet, or Pickaxe from hotbar.', true);
-        this.addSlider('Rotation Speed Mult', 0.5, 2.5, 1.1, (v) => (this.rotSpeedMult = Math.max(0.5, Math.min(2.5, Number(v) || 1.1))), 'Rotation speed multiplier relative to global preset.', { decimals: 2 });
+        this.addSlider('Rotation Speed Mult', 0.5, 2.5, 1.0, (v) => (this.rotSpeedMult = Math.max(0.5, Math.min(2.5, Number(v) || 1.0))), 'How fast the Mining Bot turns, against the usual speed.', { decimals: 2 });
         this.addSlider('Stall Timeout (ticks)', 30, 160, 70, (v) => (this.stallTimeoutTicks = Math.max(30, Math.min(160, Math.floor(Number(v) || 70)))), 'Re-picks aim point or skips a block if it has not broken within this many ticks.');
         this.addToggle('Auto Pickaxe Ability', (v) => (this.autoAbility = !!v), 'Cleanly releases left-click and right-clicks whenever pickaxe ability is available.', true);
         this.addToggle('Blue Cheese Omelette Swap', (v) => (this.blueCheeseSwap = !!v), 'Swaps to a hotbar drill with Blue Cheese Goblin Omelette before casting pickaxe ability, then swaps back.', true);
@@ -729,6 +722,13 @@ class MiningBotModule extends ModuleBase {
             return null;
         }
 
+        // Tungsten comes from clay and from cobblestone. Clay always first, even if that means a few steps; cobblestone only where there is none.
+        if (this.materialGroup === 'Tungsten') {
+            const clay = this._pickReachableFrom(this._collectBlocks(CLAY, r, -2, r, skipKey));
+            if (clay) return clay;
+            if (this._clayNearby().length > 0) return null;
+        }
+
         const blockTypes = MATERIAL_GROUPS[this.materialGroup] ? MATERIAL_BLOCK_TYPES[this.materialGroup] : MATERIAL_BLOCK_TYPES.Mithril;
         return this._pickReachableFrom(this._collectBlocks(blockTypes, r, -2, r, skipKey));
     }
@@ -758,6 +758,23 @@ class MiningBotModule extends ModuleBase {
         return false;
     }
 
+    // How long a block nobody can get to is left out. With clay longer: one after the other out of reach must not keep us from mining at all.
+    _skipMs() {
+        this._clay = null;
+        return this.materialGroup === 'Tungsten' ? 60000 : 5000;
+    }
+
+    // Clay we could walk to. What could not be reached or mined is left out for a while, so this cannot hold us up for good.
+    _clayNearby() {
+        // Once a second: this is a wide look around.
+        if (!this._clay || Date.now() - this._clayAt > 1000) {
+            const r = this._overrideApproachRadius !== null ? this._overrideApproachRadius : this.approachRadius;
+            this._clay = this._collectBlocks(CLAY, r, -4, 6).filter((b) => this._isBlockVerticallyReachableFromNearbyFloor(b.x, b.y, b.z));
+            this._clayAt = Date.now();
+        }
+        return this._clay;
+    }
+
     _findApproachBlock() {
         const r = this._overrideApproachRadius !== null ? this._overrideApproachRadius : this.approachRadius;
         const isGem =
@@ -781,6 +798,10 @@ class MiningBotModule extends ModuleBase {
                 }
             }
             candidates = reachable;
+        }
+        if (this.materialGroup === 'Tungsten') {
+            const clay = this._clayNearby();
+            if (clay.length > 0) candidates = clay;
         }
         if (candidates.length === 0) return null;
 
@@ -811,8 +832,17 @@ class MiningBotModule extends ModuleBase {
         });
     }
 
+    // With a lot of speed one step at full pace shoots across the whole vein, so those are taken sneaking.
+    _isFast() {
+        return this.sneakMode === 'At High Speed' && Number(getRawPlayer().getSpeed()) > FAST_SPEED;
+    }
+
+    _sneaksOnMove() {
+        return this.sneakMode === 'At High Speed' ? this._isFast() : this.sneakMode !== 'Off';
+    }
+
     _canSneakInReach(aimPoint) {
-        if (!aimPoint || this.sneakMode === 'Off') return false;
+        if (!aimPoint || !this._sneaksOnMove()) return false;
         const eye = getEyePos();
         const sneakY = Player.isSneaking() ? eye.y : eye.y - 0.35;
         return Math.hypot(aimPoint.x - eye.x, aimPoint.y - sneakY, aimPoint.z - eye.z) <= this.reach - 0.15;
@@ -898,7 +928,8 @@ class MiningBotModule extends ModuleBase {
         const hDist = Math.hypot(dx, dz);
         const canSneak = this._canSneakInReach(aim);
         const alwaysSneak = this.sneakMode === 'Always While Mining' && canSneak;
-        const shiftOnMove = this.sneakMode !== 'Off' && canSneak;
+        // Fast, every step is a sneaking one; the step is only picked if the block stays in sight from down there.
+        const shiftOnMove = canSneak || this._isFast();
 
         const activeMove = this._overrideActiveMiningMove !== null ? this._overrideActiveMiningMove : this.activeMiningMove;
         const neededOnly = activeMove === 'needed';
@@ -1020,7 +1051,7 @@ class MiningBotModule extends ModuleBase {
             this._sneakHoldLeft--;
         }
 
-        const holdShiftNow = alwaysSneak || (shiftOnMove && this._sneakHoldLeft > 0);
+        const holdShiftNow = alwaysSneak || (shiftOnMove && canSneak && this._sneakHoldLeft > 0);
 
         if (desiredDir) {
             MovementController.setWalkTowards(tok, px + desiredDir.dx * 2.0, pz + desiredDir.dz * 2.0, {
@@ -1347,6 +1378,7 @@ class MiningBotModule extends ModuleBase {
             const directSnap = this._snapDirectTicks > 0;
             if (directSnap) this._snapDirectTicks--;
             RotationController.updateVector(this._leases.rotation, aim, {
+                glide: directSnap ? 0 : 24, // from block to block in one swing
                 speed: directSnap
                     ? Math.min(680, BaseProfile.getRotationSpeed() * Math.max(1.15, this.rotSpeedMult * 1.15))
                     : BaseProfile.getRotationSpeed() * this.rotSpeedMult,
@@ -1402,7 +1434,7 @@ class MiningBotModule extends ModuleBase {
                         return;
                     }
                     if (!side) {
-                        this._failedBlocks.set(this._approachTarget.x + ',' + this._approachTarget.y + ',' + this._approachTarget.z, now + 5000);
+                        this._failedBlocks.set(this._approachTarget.x + ',' + this._approachTarget.y + ',' + this._approachTarget.z, now + this._skipMs());
                         this._approachTarget = null;
                         return;
                     }
@@ -1420,10 +1452,10 @@ class MiningBotModule extends ModuleBase {
                     this.usePathfinderForFar &&
                     (hDist > 5.5 || yDiff > 2.0 || this._approachStallTicks >= 12 || !isStepAheadSafe(px, py, pz, tx, tz));
 
-                if (needPathfinder && now - this._lastPathMs >= 600) {
+                if (needPathfinder && now - this._lastPathMs >= 150) {
                     const standSpots = findStandableSpotsNearBlock(this._approachTarget.x, this._approachTarget.y, this._approachTarget.z, this.reach);
                     if (standSpots.length === 0) {
-                        this._failedBlocks.set(this._approachTarget.x + ',' + this._approachTarget.y + ',' + this._approachTarget.z, now + 5000);
+                        this._failedBlocks.set(this._approachTarget.x + ',' + this._approachTarget.y + ',' + this._approachTarget.z, now + this._skipMs());
                         this._approachTarget = null;
                         this._approachStallTicks = 0;
                         return;
@@ -1440,11 +1472,23 @@ class MiningBotModule extends ModuleBase {
                         this._approachStallTicks = 0;
                         const session = this.getSessionToken();
                         const goalBlock = this._approachTarget;
-                        PathfinderService.findPath(this._pfToken, standSpots, { arrivalRadius: 1.8 })
+                        PathfinderService.findPath(this._pfToken, standSpots, {
+                            arrivalRadius: 1.8,
+                            lookAt: () => ({ x: goalBlock.x + 0.5, y: goalBlock.y + 0.5, z: goalBlock.z + 0.5 }),
+                            until: () => !!findVerifiedAimPoint(goalBlock.x, goalBlock.y, goalBlock.z, this.reach - 0.3, null, null),
+                        })
                             .then((res) => {
                                 if (runId !== this._pathRunId || !this.isSessionValid(session)) return;
+                                if (res && res.success) {
+                                    this._lastBroken = goalBlock; // begin with the one we look at
+                                    // There, and still out of reach: the next one at once, instead of standing in front of it.
+                                    if (res.reason !== 'in_reach' && !findVerifiedAimPoint(goalBlock.x, goalBlock.y, goalBlock.z, this.reach, null, null)) {
+                                        this._failedBlocks.set(goalBlock.x + ',' + goalBlock.y + ',' + goalBlock.z, Date.now() + this._skipMs());
+                                        this._approachTarget = null;
+                                    }
+                                }
                                 if (!res || !res.success) {
-                                    this._failedBlocks.set(goalBlock.x + ',' + goalBlock.y + ',' + goalBlock.z, Date.now() + 5000);
+                                    this._failedBlocks.set(goalBlock.x + ',' + goalBlock.y + ',' + goalBlock.z, Date.now() + this._skipMs());
                                     this._approachTarget = null;
                                 }
                             })
@@ -1469,7 +1513,7 @@ class MiningBotModule extends ModuleBase {
                     });
                     const aimYaw = -(Math.atan2(tx - px, tz - pz) * (180 / Math.PI));
                     const yawErr = Math.abs(normalizeAngle(aimYaw - Number(Player.getYaw())));
-                    const closeSneak = hDist <= 4.0 && this.sneakMode !== 'Off';
+                    const closeSneak = hDist <= 4.0 && this._sneaksOnMove();
                     const jumpNeeded = !closeSneak && hasForwardStepObstacle(px, py, pz, tx, tz) && this._approachTarget.y >= Math.floor(py) + 1;
                     MovementController.setWalkTowards(this._leases.movement, tx, tz, {
                         sprint: !closeSneak && hDist > 4.5 && yawErr <= 30,

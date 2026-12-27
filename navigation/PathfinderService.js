@@ -21,6 +21,7 @@ import { v6Log } from '../core/Lifecycle';
 import { HotbarController, MovementController, RotationController, createLeaseManager, normalizeAngle } from '../core/Navigation';
 import { createResourceTracker } from '../core/Resources';
 import { WorldInfo } from '../services/WorldInfo';
+import { createGaze, createKeyPicker, wrapDeg } from './HumanSteer';
 import { createLookPoints, drawFloatingSpline, drawLookPoints, generateSpline } from './PathSpline';
 import { snag } from './SnagWatch';
 import { SwiftService, getJumpLimits } from './SwiftService';
@@ -37,6 +38,7 @@ const PREEMPTIVE_JUMP_DISTANCE = 1.35;
 const STEER_LOOKAHEAD_DISTANCE = 1.35;
 const NEAREST_NODE_WINDOW = 16;
 const MAX_CHUNK_STEPS = 14;
+const yawTo = (dx, dz) => -Math.atan2(dx, dz) * (180 / Math.PI);
 // Persistent Dwarven Mines no-path bounding boxes (e.g. Goblin Burrows trap pit)
 const STATIC_AVOID_BOXES = [
     { minX: -141, maxX: -135, minY: 144, maxY: 146, minZ: 136, maxZ: 141 },
@@ -58,9 +60,9 @@ const PF_STATE = {
     FLYING: 'FLYING',
 };
 
-// Hypixel disables AOTE/AOTV teleports inside Glacite Mineshafts.
+// Hypixel disables AOTE/AOTV teleports inside Glacite Mineshafts, and in the tunnels they only throw us off the path: everything is walked there.
 function isTeleportBlocked() {
-    return (String(WorldInfo.getArea() || '') + ' ' + String(WorldInfo.getSubArea() || '')).toLowerCase().includes('mineshaft');
+    return /mineshaft|glacite|base camp|fossil/.test((String(WorldInfo.getArea() || '') + ' ' + String(WorldInfo.getSubArea() || '')).toLowerCase());
 }
 
 function findAoteHotbarSlot() {
@@ -508,9 +510,11 @@ class PathfinderServiceImpl {
         this._lookPoints = [];
         this._nodeIndex = 0;
         this._splineIndex = 0;
-        this._lastLookTarget = null;
-        this._lastPathYaw = null;
-        this._lastPathPitch = null;
+        this._gaze = createGaze();
+        this._face = null;
+        this._keys = createKeyPicker();
+        this._pace = 0.2; // blocks a tick, lately
+        this._paceAt = null;
         this._recalcCount = 0;
         this._slabRerouteCount = 0;
         this._backupTicks = 0;
@@ -543,8 +547,6 @@ class PathfinderServiceImpl {
             sprintEnabled: true,
             autoJump: true,
             preemptiveJumpDist: PREEMPTIVE_JUMP_DISTANCE,
-            splineBlend: 0.22,
-            walkDeadzone: 2.0,
             aoteBlinkEnabled: true,
             aoteMinDist: 10,
             aoteCooldownMs: 450,
@@ -609,8 +611,6 @@ class PathfinderServiceImpl {
         if (patch.sprintEnabled !== undefined) c.sprintEnabled = !!patch.sprintEnabled;
         if (patch.autoJump !== undefined) c.autoJump = !!patch.autoJump;
         if (Number.isFinite(patch.preemptiveJumpDist)) c.preemptiveJumpDist = Math.max(0.6, Math.min(3.0, Number(patch.preemptiveJumpDist)));
-        if (Number.isFinite(patch.splineBlend)) c.splineBlend = Math.max(0.05, Math.min(0.85, Number(patch.splineBlend)));
-        if (Number.isFinite(patch.walkDeadzone)) c.walkDeadzone = Math.max(0, Math.min(5.0, Number(patch.walkDeadzone)));
         if (patch.aoteBlinkEnabled !== undefined) c.aoteBlinkEnabled = !!patch.aoteBlinkEnabled;
         if (Number.isFinite(patch.aoteMinDist)) c.aoteMinDist = Math.max(6, Math.min(30, Math.floor(Number(patch.aoteMinDist))));
         if (Number.isFinite(patch.aoteCooldownMs)) c.aoteCooldownMs = Math.max(200, Math.min(2000, Math.floor(Number(patch.aoteCooldownMs))));
@@ -678,6 +678,8 @@ class PathfinderServiceImpl {
                 chunked: opts.chunked === true,
                 blink: opts.blink !== false, // may teleport along with an AOTE in the hotbar
                 rotate: opts.rotate !== false,
+                lookAt: typeof opts.lookAt === 'function' ? opts.lookAt : null, // (last node) -> the point to look at while walking up to it, or null
+                until: typeof opts.until === 'function' ? opts.until : null, // close enough to go on with whatever comes next?
                 render: opts.render !== undefined ? opts.render !== false : this._config.renderPath,
                 arrivalRadius: Number.isFinite(opts.arrivalRadius) && opts.arrivalRadius > 0 ? opts.arrivalRadius : this._config.goalReachRadius,
                 maxRecalculations: Number.isFinite(opts.maxRecalculations) ? Math.max(0, Math.floor(opts.maxRecalculations)) : this._config.maxRecalculations,
@@ -689,6 +691,7 @@ class PathfinderServiceImpl {
             };
 
             this._recalcCount = 0;
+            this._escaped = false;
             this._isChunkedLeg = false;
             this._chunkStepsTaken = 0;
             this._chunkTryIndex = 0;
@@ -813,7 +816,7 @@ class PathfinderServiceImpl {
         }
     }
 
-    _beginSearch(seed, customEnds, isChunked) {
+    _beginSearch(seed, customEnds, isChunked, escape) {
         if (!this._run || !this._swiftToken) return;
         const px = Number(Player.getX());
         const py = Number(Player.getY());
@@ -845,9 +848,8 @@ class PathfinderServiceImpl {
         this._lookPoints = [];
         this._nodeIndex = 0;
         this._splineIndex = 0;
-        this._lastLookTarget = null;
-        this._lastPathYaw = null;
-        this._lastPathPitch = null;
+        this._gaze.reset();
+        this._face = null;
 
         // Off at once along a known path. Should that go wrong, the next search is a normal one.
         if (this._run.path) {
@@ -861,6 +863,7 @@ class PathfinderServiceImpl {
         const searchId = SwiftService.startPathSearch(this._swiftToken, start, ends, {
             fly: this._run.fly,
             variantSeed: seed || 0,
+            escape: escape === true,
         });
         if (!searchId) {
             this._finishRun(false, 'search_start_failed: ' + SwiftService.getLastError());
@@ -1097,9 +1100,9 @@ class PathfinderServiceImpl {
         this._lookPoints = [];
         this._nodeIndex = 0;
         this._splineIndex = 0;
-        this._lastLookTarget = null;
-        this._lastPathYaw = null;
-        this._lastPathPitch = null;
+        this._gaze.reset();
+        this._face = null;
+        this._nearSince = 0;
         this._recalcCount = 0;
         this._slabRerouteCount = 0;
         this._backupTicks = 0;
@@ -1185,6 +1188,8 @@ class PathfinderServiceImpl {
         const pz = Number(Player.getZ());
         const r = this._isChunkedLeg ? Math.max(2.5, this._run.arrivalRadius) : this._run.arrivalRadius;
         const isFly = this._run.fly === true;
+        // Flying past the spot in a jump is not being there: letting go of the keys then drops us wherever we happen to be.
+        if (!isFly && !isPlayerOnGround() && !isPlayerInFluid()) return false;
 
         if (this._resolvedGoals.length > 0) {
             for (let i = 0; i < this._resolvedGoals.length; i++) {
@@ -1226,9 +1231,15 @@ class PathfinderServiceImpl {
         }
 
         if (this._isAtAnyGoal()) {
-            this._handleLegCompleted('arrived');
-            return;
-        }
+            // With something to reach for, near the spot is not enough: go on until it is in reach, half a second at most.
+            if (!this._nearSince) this._nearSince = Date.now();
+            const last = this._path[this._path.length - 1];
+            const short = this._face && this._run.until && last && Math.hypot(last.x + 0.5 - Number(Player.getX()), last.z + 0.5 - Number(Player.getZ())) > 0.4;
+            if (!short || Date.now() - this._nearSince > 500) {
+                this._handleLegCompleted('arrived');
+                return;
+            }
+        } else this._nearSince = 0;
 
         if (this._checkStuck()) {
             this._handleStuck();
@@ -1264,6 +1275,13 @@ class PathfinderServiceImpl {
                 return;
             }
             if (this._tryNextChunkedSearch()) {
+                return;
+            }
+            // Down a hole, perhaps: one leg with our own jumps, and on from there.
+            if (!this._run.fly && !this._escaped && getJumpLimits().level > 0) {
+                this._escaped = true;
+                this._chunkStartDist = Infinity;
+                this._beginSearch(1, this._resolvedGoals, true, true);
                 return;
             }
             if (!this._isChunkedLeg && this._recalcCount < this._run.maxRecalculations) {
@@ -1456,7 +1474,8 @@ class PathfinderServiceImpl {
         this._splineIndex = bestIdx;
 
         // Multi-distance weighted spline average: erases 1-block diagonal zig-zags while anticipating macro turns smoothly
-        const baseLook = Math.max(3.0, this._config.lookaheadDistance || BaseProfile.getPathLookahead() || LOOKAHEAD_DISTANCE);
+        // Half a second ahead at least: at four times the speed the usual few blocks are gone in an instant.
+        const baseLook = Math.max(3.0, this._config.lookaheadDistance || BaseProfile.getPathLookahead() || LOOKAHEAD_DISTANCE, this._pace * 10);
         const pNear = this._sampleSplinePointAtDistance(pts, bestIdx, baseLook * 0.75, isFly);
         const pMid = this._sampleSplinePointAtDistance(pts, bestIdx, baseLook, isFly);
         const pFar = this._sampleSplinePointAtDistance(pts, bestIdx, baseLook * 1.45, isFly);
@@ -1468,12 +1487,34 @@ class PathfinderServiceImpl {
         };
     }
 
-    _updateLookaheadRotation() {
+    // On the last stretch people look at what they came for and not at the floor in front of them. Asked for four times a second.
+    _faceTarget(px, pz, steerYaw) {
+        if (!this._run.lookAt || this._isChunkedLeg) return (this._face = null);
+        this._faceTick = ((this._faceTick || 0) + 1) % 5;
+        if (this._faceTick !== 1 && this._face !== null) return this._face;
+        let left = 0;
+        for (let i = this._nodeIndex + 1; i < this._path.length && left < 30; i++) left += Math.hypot(this._path[i].x - this._path[i - 1].x, this._path[i].z - this._path[i - 1].z);
+        if (left > Math.max(7, this._pace * 14)) return (this._face = null);
+        const point = this._run.lookAt(this._path[this._path.length - 1]);
+        // Not over the shoulder while there is still a way to go.
+        const turn = point ? Math.abs(wrapDeg(yawTo(point.x - px, point.z - pz) - steerYaw)) : 180;
+        return (this._face = point && (turn < 75 || left < 3) ? point : null);
+    }
+
+    // steerYaw: the way the next few steps go. Without it (flying) the view just follows the path.
+    _updateLookaheadRotation(steerYaw) {
         if (!this._run.rotate || !this._rotToken || this._path.length === 0) return;
         const px = Number(Player.getX());
         const py = Number(Player.getY());
         const pz = Number(Player.getZ());
         const isFly = this._run.fly === true;
+        if (this._face && !isFly) {
+            const f = this._face;
+            const flat = Math.hypot(f.x - px, f.z - pz);
+            const yaw = flat > 0.4 ? yawTo(f.x - px, f.z - pz) : Number(Player.getYaw());
+            RotationController.updateAngles(this._rotToken, yaw, -(Math.atan2(f.y - py - 1.62, flat) * 180) / Math.PI, { speed: this._run.rotationSpeed, glide: 12, continuous: true });
+            return;
+        }
 
         const rawTarget = this._sampleSplineLookTarget(px, py, pz, isFly);
         if (!rawTarget) return;
@@ -1491,40 +1532,13 @@ class PathfinderServiceImpl {
         const rawYaw = -(Math.atan2(dx, dz) * (180 / Math.PI));
         const rawPitch = Math.max(-35, Math.min(35, -(Math.atan2(dy, hDist) * (180 / Math.PI))));
 
-        // Smooth angle-space low-pass filter with micro-wiggle deadband so straight/diagonal paths glide rock-steady
-        let targetYaw = rawYaw;
-        let targetPitch = rawPitch;
-        if (this._lastPathYaw !== null && this._lastPathPitch !== null) {
-            const yawDiff = normalizeAngle(rawYaw - this._lastPathYaw);
-            const pitchDiff = rawPitch - this._lastPathPitch;
-            const baseBlend = Math.max(0.08, Math.min(0.45, (this._config.splineBlend || 0.25) * 0.65));
-            // Faster response on real corners (>18 deg), extra calm on small straight-line jitter (<6 deg)
-            const yawAlpha = Math.abs(yawDiff) > 18 ? Math.min(0.55, baseBlend * 1.6) : Math.abs(yawDiff) < 6 ? baseBlend * 0.45 : baseBlend;
-            const pitchAlpha = baseBlend * 0.4;
-
-            if (Math.abs(yawDiff) >= 1.8) {
-                targetYaw = this._lastPathYaw + yawDiff * yawAlpha;
-            } else {
-                targetYaw = this._lastPathYaw;
-            }
-            if (Math.abs(pitchDiff) >= 1.5) {
-                targetPitch = this._lastPathPitch + pitchDiff * pitchAlpha;
-            } else {
-                targetPitch = this._lastPathPitch;
-            }
-        }
-        this._lastPathYaw = targetYaw;
-        this._lastPathPitch = targetPitch;
-
-        const rotCfg = RotationController.getConfig();
-        RotationController.updateAngles(this._rotToken, targetYaw, targetPitch, {
+        const look = this._gaze.aim(rawYaw, rawPitch, steerYaw === undefined ? rawYaw : steerYaw);
+        // Quicker hands the faster we go, or every bend is taken too wide.
+        RotationController.updateAngles(this._rotToken, look.yaw, look.pitch, {
             speed: this._run.rotationSpeed,
-            smooth: rotCfg.curveMode !== 'Linear Constant',
-            responsiveness: rotCfg.responsiveness,
-            damping: rotCfg.damping,
-            deadzone: isFly ? Math.min(0.5, this._config.walkDeadzone) : Math.max(1.2, this._config.walkDeadzone),
+            glide: Math.min(17, 7.5 + this._pace * 10.5),
             continuous: true,
-            precision: Math.max(0.15, rotCfg.precision),
+            precision: Math.max(0.15, RotationController.getConfig().precision),
         });
     }
 
@@ -1562,6 +1576,8 @@ class PathfinderServiceImpl {
         const len = this._path.length;
         if (len === 0) return null;
         let prev = this._path[this._nodeIndex];
+        // At least five ticks away. Nearer than that we are past it before the keys are down, and turn back for it.
+        const ahead = Math.max(this._config.steerLookahead, this._pace * 5);
 
         // Cut straight across open flat ground (like a person) instead of tracing the grid path's zig-zags.
         const feetY = prev.y + 1;
@@ -1569,10 +1585,10 @@ class PathfinderServiceImpl {
             let straight = null;
             for (let i = this._nodeIndex + 1; i < len; i++) {
                 const n = this._path[i];
-                if (n.y !== prev.y || Math.hypot(n.x + 0.5 - px, n.z + 0.5 - pz) > 6) break;
+                if (n.y !== prev.y || Math.hypot(n.x + 0.5 - px, n.z + 0.5 - pz) > Math.max(6, this._pace * 14)) break;
                 if (isStraightWalkClear(px, pz, n.x + 0.5, n.z + 0.5, feetY)) straight = n;
             }
-            if (straight && Math.hypot(straight.x + 0.5 - px, straight.z + 0.5 - pz) >= this._config.steerLookahead) {
+            if (straight && Math.hypot(straight.x + 0.5 - px, straight.z + 0.5 - pz) >= ahead) {
                 return straight;
             }
         }
@@ -1583,25 +1599,52 @@ class PathfinderServiceImpl {
             if (i > this._nodeIndex && n.y <= prev.y - 2) {
                 return prev;
             }
-            // Corner-cutting guard: if steering straight to n crosses a solid wall or >= 3-block open drop, stay on prev!
-            if (i > this._nodeIndex) {
-                const midX = (px + n.x + 0.5) * 0.5;
-                const midZ = (pz + n.z + 0.5) * 0.5;
-                const midFeetY = Math.floor(py + 0.25);
-                if (
-                    (!isBlockWalkable(Math.floor(midX), midFeetY, Math.floor(midZ)) &&
-                        !canAutoStepBlock(px, py, pz, Math.floor(midX), midFeetY, Math.floor(midZ))) ||
-                    hasDropBelow(midX, py, midZ, 3)
-                ) {
-                    return prev;
-                }
-            }
-            if (Math.hypot(n.x + 0.5 - px, n.z + 0.5 - pz) >= this._config.steerLookahead) {
-                return n;
-            }
+            // No further than we can walk to in a straight line.
+            if (i > this._nodeIndex && !this._isRoughWalkClear(px, py, pz, n)) return prev;
+            if (Math.hypot(n.x + 0.5 - px, n.z + 0.5 - pz) >= ahead) return n;
             prev = n;
         }
         return this._path[len - 1];
+    }
+
+    // The same as isStraightWalkClear over ground that goes up and down by a block: each cell of the line has a floor within a step of the last.
+    _isRoughWalkClear(px, py, pz, n) {
+        const dx = n.x + 0.5 - px;
+        const dz = n.z + 0.5 - pz;
+        const dist = Math.hypot(dx, dz);
+        const steps = Math.max(1, Math.ceil(dist / 0.4));
+        const sx = dist > 0.1 ? (-dz / dist) * 0.32 : 0;
+        const sz = dist > 0.1 ? (dx / dist) * 0.32 : 0;
+        for (let side = -1; side <= 1; side += 2) {
+            let y = Math.floor(py + 0.3) - 1; // the floor block we stand on
+            for (let i = 1; i <= steps; i++) {
+                const x = Math.floor(px + (dx * i) / steps + sx * side);
+                const z = Math.floor(pz + (dz * i) / steps + sz * side);
+                const floor = [y, y + 1, y - 1, y - 2].find((f) => !isBlockWalkable(x, f, z) && isBlockWalkable(x, f + 1, z) && isBlockWalkable(x, f + 2, z));
+                if (floor === undefined) return false;
+                y = floor;
+            }
+            if (Math.abs(y - n.y) > 1) return false;
+        }
+        return true;
+    }
+
+    // In the air with a boosted jump: the part of the path we come down on by ourselves, so nothing is pressed while that is fine.
+    _getAirTarget(px, py, pz) {
+        const vx = Number(Player.getMotionX() || 0);
+        const vz = Number(Player.getMotionZ() || 0);
+        let best = this._path[this._nodeIndex];
+        let bestMiss = Infinity;
+        for (let i = this._nodeIndex; i < Math.min(this._path.length, this._nodeIndex + 16); i++) {
+            const n = this._path[i];
+            if (i > this._nodeIndex && (n.y > py + 0.2 || n.y < this._path[i - 1].y - 2)) break; // not over it yet, or a ledge first
+            const miss = Math.hypot(n.x + 0.5 - px - vx * 6, n.z + 0.5 - pz - vz * 6);
+            if (miss < bestMiss) {
+                bestMiss = miss;
+                best = n;
+            }
+        }
+        return { node: best, miss: bestMiss };
     }
 
     _hasJumpableStepAhead(px, py, pz) {
@@ -1695,6 +1738,9 @@ class PathfinderServiceImpl {
         const pz = Number(Player.getZ());
         const onGround = isPlayerOnGround();
         const inFluid = isPlayerInFluid();
+        const moved = this._paceAt ? Math.hypot(px - this._paceAt.x, pz - this._paceAt.z) : 0;
+        this._paceAt = { x: px, z: pz };
+        if (moved < 3) this._pace += (moved - this._pace) * 0.3; // more than that was a teleport
 
         // Detect accidental falls / knockoffs immediately instead of jumping into a cliff wall forever
         const fallStatus = this._detectFallOffPath(px, py, pz, onGround, inFluid);
@@ -1742,10 +1788,11 @@ class PathfinderServiceImpl {
         const lastNode = this._path[this._path.length - 1];
         const goalDist = Math.hypot(lastNode.x + 0.5 - px, lastNode.z + 0.5 - pz);
         const horizToSteer = Math.hypot(targetX - px, targetZ - pz);
+        const steerYaw = yawTo(targetX - px, targetZ - pz);
 
         // Once centered over the landing block mid-fall, release WASD so we drop straight onto the pad without overshooting!
         if (isAirborneDrop && horizToSteer <= 0.38) {
-            this._updateLookaheadRotation();
+            this._updateLookaheadRotation(steerYaw);
             MovementController.setKeys(this._moveToken, {
                 w: false,
                 s: false,
@@ -1758,9 +1805,19 @@ class PathfinderServiceImpl {
             return;
         }
 
-        if (!onGround && !inFluid && getJumpLimits().level > 0) {
-            this._updateLookaheadRotation();
-            MovementController.setAirSteer(this._moveToken, node.x + 0.5, node.z + 0.5);
+        const face = this._faceTarget(px, pz, steerYaw);
+        if (face && (onGround || inFluid) && this._run.until && this._run.until()) {
+            this._finishRun(true, 'in_reach');
+            return;
+        }
+
+        // Going down a step at speed is a short fall too; that needs no other keys than walking.
+        const flying = Number(Player.getMotionY() || 0) > 0.15 || py > nodeFeetY + 1.4;
+        const land = !onGround && !inFluid && flying && getJumpLimits().level > 0 ? this._getAirTarget(px, py, pz) : null;
+        // Coming down on the path anyway: then W stays down, like a person running down a hill.
+        if (land && land.miss > 0.9) {
+            this._updateLookaheadRotation(steerYaw);
+            MovementController.setAirSteer(this._moveToken, land.node.x + 0.5, land.node.z + 0.5);
             return;
         }
 
@@ -1772,11 +1829,11 @@ class PathfinderServiceImpl {
         const shouldJump = inFluid || (stepUpNeeded && hasJumpHeadroom(px, py, pz));
         const shouldSneak = this._run.sneakNearGoal && goalDist <= 1.25;
 
-        this._updateLookaheadRotation();
+        this._updateLookaheadRotation(steerYaw);
 
         const dx = targetX - px;
         const dz = targetZ - pz;
-        const relYaw = normalizeAngle(-(Math.atan2(dx, dz) * (180 / Math.PI)) - Number(Player.getYaw()));
+        const relYaw = wrapDeg(steerYaw - Number(Player.getYaw()));
 
         // Only slow down for real multi-block cliff drops or macro 90-deg turns (3-block chord, never 1-block grid diagonals!)
         let nearLedgeOrTurn = isPlannedDrop || isAirborneDrop;
@@ -1801,21 +1858,11 @@ class PathfinderServiceImpl {
             }
         }
 
-        // While airborne or initiating a jump, keep pressing forward smoothly toward the ledge
-        const jumpingOrAirborne = shouldJump || (!onGround && !isAirborneDrop);
-        const pressW = jumpingOrAirborne ? Math.abs(relYaw) <= 95 : relYaw >= -67.5 && relYaw <= 67.5;
-        const pressS = !jumpingOrAirborne && (relYaw <= -112.5 || relYaw >= 112.5);
-        const pressA = relYaw <= -22.5 && relYaw >= -157.5;
-        const pressD = relYaw >= 22.5 && relYaw <= 157.5;
-        const shouldSprint =
-            this._run.sprint && !(shouldJump && getJumpLimits().level > 0) && pressW && Math.abs(relYaw) < 55 && !shouldSneak && !nearLedgeOrTurn && goalDist > 1.8;
-
-        // Single MovementController emission per tick (no PathJumps vs PathMovement key fight)
         const now = Date.now();
-        const wanted = { w: pressW, s: pressS, a: pressA, d: pressD, space: shouldJump, shift: shouldSneak, sprint: shouldSprint };
-        // Beside a drop every step counts, elsewhere left and right do not take turns.
-        const keys = nearLedgeOrTurn ? wanted : snag.steady(now, wanted);
-        MovementController.setKeys(this._moveToken, keys);
+        const go = this._keys.pick(now, relYaw, this._run.rotate && !this._face);
+        const shouldSprint = this._run.sprint && !(shouldJump && getJumpLimits().level > 0) && go.w && !shouldSneak && !nearLedgeOrTurn && goalDist > 1.8;
+        const wanted = Object.assign({ space: shouldJump, shift: shouldSneak, sprint: shouldSprint }, go);
+        MovementController.setKeys(this._moveToken, wanted);
         snag.note(now, px, pz, wanted);
 
         // Pull out AOTE when far enough, and put it away cleanly once close enough to the destination

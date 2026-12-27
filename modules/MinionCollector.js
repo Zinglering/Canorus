@@ -28,7 +28,7 @@ class MinionCollectorModule extends ModuleBase {
         });
 
         this.reachRange = 3.0;
-        this.actionDelayTicks = 3;
+        this.actionDelayTicks = 6;
         this.privateIslandOnly = true;
         this.resetMemoryOnEnable = false;
         this._collectedPositions = new Set();
@@ -51,8 +51,8 @@ class MinionCollectorModule extends ModuleBase {
             'Minion Cooldown (ticks)',
             1,
             15,
-            3,
-            (v) => (this.actionDelayTicks = Math.max(1, Math.floor(Number(v) || 3))),
+            6,
+            (v) => (this.actionDelayTicks = Math.max(1, Math.floor(Number(v) || 6))),
             'Tick delay between collecting consecutive minions.'
         );
         this.addToggle(

@@ -25,14 +25,15 @@ import { getContainerSnapshot } from '../../core/GuiSession';
 import { humanTicks } from '../../core/Humanize';
 import { ModuleBase, v6Log } from '../../core/Lifecycle';
 import { HotbarController, MovementController, RotationController } from '../../core/Navigation';
-import { PathfinderService, unstickKeys } from '../../navigation/PathfinderService';
+import { createDrive, createReach } from '../../navigation/ParkourDrive';
+import { PathfinderService } from '../../navigation/PathfinderService';
 import { getJumpLimits } from '../../navigation/SwiftService';
 import { DiagnosticLogger } from '../../services/DiagnosticLogger';
 import { EliteVisuals } from '../../services/EliteVisuals';
 import { showNotification } from '../../services/NotificationManager';
 import { WorldInfo } from '../../services/WorldInfo';
-import { MiningBot, findStandableSpotsNearBlock } from './MiningBot';
-import { groupVeins, shaftGem } from './ShaftGems';
+import { MiningBot, findVerifiedAimPoint } from './MiningBot';
+import { createGemGoal, groupVeins, shaftGem } from './ShaftGems';
 import { AIR, CLIMB, HAZARD, MINEABLE, SOLID, createRouteSearch } from './ShaftPath';
 
 const STATE = {
@@ -50,6 +51,9 @@ const STATE = {
 };
 
 // Exits that mean "the corpses are finished", after which a gemstone shaft is cleared and mined.
+// Digging costs a lot more than walking, so a careful search looks at the whole shaft first. Rather a good way at once than the best one later.
+const GEM_WEIGHT = 4;
+const GEM_NODES = 8000;
 const CORPSES_DONE = ['all_corpses_looted', 'no_more_corpses', 'exploration_complete', 'timeout'];
 const CLEAR_RANGE = 48;
 const CLEAR_MS = 30000; // hunting longer than this eats the Cold budget
@@ -275,6 +279,38 @@ function shaftCellAt(x, y, z) {
     return isShaftMineableReg(reg) ? MINEABLE : SOLID;
 }
 
+const isSolidAt = (x, y, z) => {
+    const c = shaftCellAt(x, y, z);
+    return c === MINEABLE || c === SOLID;
+};
+
+// How high the block is: 1 for a full one, less for slabs and snow layers, 0 for nothing in the way.
+function topAt(x, y, z) {
+    if (!isSolidAt(x, y, z)) return 0;
+    const world = getRawWorld();
+    const pos = new MCBlockPos(x, y, z);
+    const shape = world.getBlockState(pos).getCollisionShape(world, pos);
+    return shape.isEmpty() ? 0 : Number(shape.bounds().maxY);
+}
+
+// The feet block we stand in: the one above the floor, slabs and snow layers included. Over an edge it is the one under a shoulder.
+function standingCell() {
+    const x = Number(Player.getX());
+    const y = Math.ceil(Number(Player.getY()) - 0.01);
+    const z = Number(Player.getZ());
+    const under = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3], [0.3, 0.3], [-0.3, 0.3], [0.3, -0.3], [-0.3, -0.3]]
+        .map((o) => [Math.floor(x + o[0]), y, Math.floor(z + o[1])])
+        .find((c) => isSolidAt(c[0], y - 1, c[2]) && !isSolidAt(c[0], y, c[2]));
+    return under || [Math.floor(x), y, Math.floor(z)];
+}
+
+// How fast, high and steep we go right now: gear, pets and potions change it.
+function readBody() {
+    const player = getRawPlayer();
+    const speed = Number(player.getSpeed()) / (player.isSprinting() ? 1.3 : 1);
+    return { speed: speed > 0 ? speed : 0.1, jump: getJumpLimits().level, step: Number(player.maxUpStep()) || 0.6 };
+}
+
 // Saves the blocks around a failed route so it can be replayed offline: node tools/replay_shaft.mjs
 function saveShaftSnapshot(start, target) {
     const min = [0, 1, 2].map((i) => Math.min(start[i], target[i]) - (i === 1 ? 10 : 24));
@@ -285,7 +321,7 @@ function saveShaftSnapshot(start, target) {
     for (let x = 0; x < size[0]; x++) {
         for (let y = 0; y < size[1]; y++) {
             for (let z = 0; z < size[2]; z++) {
-                const key = getBlockRegAt(min[0] + x, min[1] + y, min[2] + z) + '|' + shaftCellAt(min[0] + x, min[1] + y, min[2] + z);
+                const key = getBlockRegAt(min[0] + x, min[1] + y, min[2] + z) + '|' + shaftCellAt(min[0] + x, min[1] + y, min[2] + z) + '|' + topAt(min[0] + x, min[1] + y, min[2] + z);
                 let id = index.get(key);
                 if (id === undefined) {
                     id = palette.push(key) - 1;
@@ -1664,7 +1700,7 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
             const py = Number(Player.getY());
             const pz = Number(Player.getZ());
             const c = this._activeCorpse;
-            if (canClaimFrom(c)) {
+            if (isPlayerOnGround() && canClaimFrom(c)) {
                 this._releasePath();
                 this.releaseRotation();
                 this.releaseMovement();
@@ -1727,12 +1763,15 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
             // Too high from the ground: one hop at a time, clicking near the top.
             const hop = onGround && !reachable && canClaimFrom(c) && now - this._lastHopAt > 800;
             if (hop) this._lastHopAt = now;
-            MovementController.setKeys(movTok, { w: false, s: false, a: false, d: false, space: hop, sprint: false, shift: false, leftclick: false });
+            // Sneaking until we stand, or what is left of the run carries us off the ledge. Not for the click: it lowers the eyes, and the aim is off.
+            const v = getRawPlayer().getDeltaMovement();
+            const rolling = onGround && !hop && Math.hypot(Number(v.x), Number(v.z)) > 0.05;
+            MovementController.setKeys(movTok, { w: false, s: false, a: false, d: false, space: hop, sprint: false, shift: rolling, leftclick: false });
             // Looking at it but short of it: creep in. Sneaking, so it cannot walk off a ledge.
             if (!reachable && !hop && Math.hypot(c.x - Number(Player.getX()), c.z - Number(Player.getZ())) > 0.9) {
                 MovementController.setWalkTowards(movTok, c.x, c.z, { sprint: false, sneak: true, jump: false });
             }
-            if (this._aimAt(rotTok, c.x, c.y + 1.1, c.z) <= 14 && now - this._lastClickAt > 500) {
+            if (this._aimAt(rotTok, c.x, c.y + 1.1, c.z) <= 14 && !Player.isSneaking() && now - this._lastClickAt > 500) {
                 // Corpses are looted with a right click only.
                 this._lastClickAt = now;
                 MovementController.rightClick(movTok);
@@ -1744,7 +1783,9 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
     _engage(target, now) {
         this._stopGemMining();
         this._releasePath();
+        if (this._route && this._route.goal.vein) this._route.goal.vein.tries--;
         this._route = null;
+        this._routeAttempts = 0; // interrupted is not failed
         if (this._leases.movement) MovementController.stop(this._leases.movement);
         this._combatStartedAt = now;
         this._combatLastAttackAt = 0;
@@ -1808,8 +1849,11 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
         if (!gem.veins) gem.veins = this._scanGemVeins();
         gem.veins.forEach((v) => {
             v.blocks = v.blocks.filter((b) => this._isGem(b)).sort((a, b) => away(a) - away(b));
+            // As long as the vein gets smaller we are getting somewhere.
+            if (v.blocks.length < v.left) v.tries = 0;
+            v.left = v.blocks.length;
         });
-        const left = gem.veins.filter((v) => v.blocks.length > 0 && v.tries < 3).sort((a, b) => away(a.blocks[0]) - away(b.blocks[0]));
+        const left = gem.veins.filter((v) => v.blocks.length > 0 && v.tries < 3 && !v.far).sort((a, b) => away(a.blocks[0]) - away(b.blocks[0]));
         if (left.length === 0) {
             // More of the shaft may have loaded since the first look.
             if (gem.rescans++ < 1) {
@@ -1825,20 +1869,23 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
         const vein = left[0];
         gem.vein = vein;
         const first = vein.blocks[0];
-        // No sight check: the gem block itself counts as "in the way". The mining bot picks what it can see.
-        if (away(first) <= 4.5 && !vein.walk) {
+        if (!vein.walk && this._gemInReach(vein)) {
             this._startGemMining(now);
             return;
         }
 
         vein.tries++;
-        vein.walk = false;
-        const spots = [];
-        vein.blocks.slice(0, 4).forEach((b) => findStandableSpotsNearBlock(b.x, b.y, b.z, 4.5).forEach((s) => spots.push(s)));
         v6Log('MineshaftMacro', 'vein of ' + vein.blocks.length + ' at ' + first.x + ',' + first.y + ',' + first.z + ' try=' + vein.tries);
-        // Nowhere to stand next to it: let our own route dig toward it.
-        if (spots.length === 0) this._startRoute({ spot: [first.x, first.y - 1, first.z] }, now);
-        else this._startExploringTo(spots.slice(0, 8));
+        this._startRoute({ vein }, now);
+    }
+
+    // Can the mining bot hit one of them from exactly here? Its own check, so we never stop in front of a wall.
+    _gemInReach(vein) {
+        const x = Number(Player.getX());
+        const y = Number(Player.getY()) + 1.62;
+        const z = Number(Player.getZ());
+        const low = Math.floor(Number(Player.getY())) - 2; // the mining bot does not look further down
+        return vein.blocks.some((b) => b.y >= low && dist3(x, y, z, b.x + 0.5, b.y + 0.5, b.z + 0.5) <= MiningBot.reach + 0.6 && this._isGem(b) && !!findVerifiedAimPoint(b.x, b.y, b.z, MiningBot.reach - 0.1, null, null));
     }
 
     _startGemMining(now) {
@@ -1847,6 +1894,7 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
         this.releaseMovement();
         this.releaseHotbar(false);
         this._gem.since = now;
+        this._gem.noWay = 0;
         MiningBot.setTargetMaterial(this._gem.material);
         MiningBot.setMovementOverrides({ activeMiningMove: 'needed', approachRadius: 7 });
         if (!MiningBot.enabled) MiningBot.toggle(true, { parentOwner: this.name });
@@ -1857,11 +1905,10 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
         const vein = this._gem.vein;
         const mined = !vein.blocks.some((b) => this._isGem(b));
         const last = Math.max(this._gem.since, Number(MiningBot._lastBreakMs || 0));
-        const stalled = now - this._gem.since > 2000 && !MiningBot._pathing && (MiningBot.isVeinDepleted() || now - last > 12000);
+        const stalled = now - this._gem.since > 700 && !MiningBot._pathing && (MiningBot.isVeinDepleted() || now - last > 12000);
         if (!mined && !stalled && MiningBot.enabled) return;
         if (!mined) {
-            vein.tries++;
-            vein.walk = true; // nothing workable from here, so move before trying again
+            vein.walk = this._gemInReach(vein); // in sight, and still it got nowhere: work it from another side
         }
         this._stopGemMining();
         this.setState(STATE.SCANNING_SHAFT);
@@ -1883,7 +1930,13 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
         this.setState(STATE.CLAIMING_CORPSE);
     }
 
+    // Our own route first: it knows how high and far we jump. The native search only gets a turn when that finds no way.
     _startPathingToCorpse(corpse) {
+        if (this._routeAttempts < 3) this._routeToCorpse(Date.now());
+        else this._walkToCorpse(corpse);
+    }
+
+    _walkToCorpse(corpse) {
         this.releaseRotation();
         this.releaseMovement();
         this.setState(STATE.PATHING_CORPSE);
@@ -1909,24 +1962,36 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
             });
     }
 
-    // goal: { corpse } or { spot: [x, y, z] } to explore.
+    // goal: { corpse }, { vein } or { spot: [x, y, z] } to explore.
     _startRoute(goal, now) {
         this._releasePath();
         this.releaseRotation();
         this.releaseMovement();
+        this._route = { goal, search: null, path: null, since: now };
+        this.setState(STATE.ROUTING);
+    }
+
+    _planRoute(r) {
+        const goal = r.goal;
         const c = goal.corpse;
         const spot = goal.spot;
-        // +0.5 so standing on a slab counts as the block above it.
-        const start = [Math.floor(Number(Player.getX())), Math.floor(Number(Player.getY()) + 0.5), Math.floor(Number(Player.getZ()))];
-        const target = c ? [Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)] : [spot[0], spot[1] + 1, spot[2]];
+        const vein = goal.vein;
+        const start = standingCell();
+        const body = readBody();
+        const target = c ? [Math.floor(c.x), Math.floor(c.y), Math.floor(c.z)] : vein ? [vein.blocks[0].x, vein.blocks[0].y, vein.blocks[0].z] : [spot[0], spot[1] + 1, spot[2]];
+        const sees = vein ? createGemGoal(vein.blocks, (x, y, z) => isPosPassable(getRawWorld(), x, y, z), MiningBot.reach - 0.4) : null;
+        const leave = vein && vein.walk;
+        if (vein) vein.walk = false;
         const isGoal = c
             ? (x, y, z) => {
                   const from = { x: x + 0.5, y, z: z + 0.5 };
                   return isInClickReach(c.x, c.y, c.z, 0, from) && hasLineOfSightToPoint(c.x, c.y + 1.1, c.z, from);
               }
-            : (x, y, z) => dist3(x, y, z, target[0], target[1], target[2]) <= 3;
-        this._route = { start, target, goal, search: createRouteSearch({ start, target, isGoal, banned: this._badSteps, cellAt: shaftCellAt, canMine: this.mineBlockedCorpses, maxJump: getJumpLimits().up }), path: null, index: 0, since: now, wiggle: 0, wiggleTicks: 0 };
-        this.setState(STATE.ROUTING);
+            : vein
+              ? (x, y, z) => isSolidAt(x, y - 1, z) && (!leave || dist3(x, y, z, start[0], start[1], start[2]) >= 2) && sees(x, y, z)
+              : (x, y, z) => dist3(x, y, z, target[0], target[1], target[2]) <= 3;
+        r.early = !leave;
+        Object.assign(r, { start, target, body, search: createRouteSearch({ start, target, isGoal, banned: this._badSteps, cellAt: shaftCellAt, canMine: this.mineBlockedCorpses, maxJump: getJumpLimits().up, reach: createReach(body), weight: vein ? GEM_WEIGHT : 0, maxNodes: vein ? GEM_NODES : 0 }) });
     }
 
     _routeToCorpse(now) {
@@ -1939,8 +2004,12 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
         this._route = null;
         this.releaseRotation();
         this.releaseMovement();
-        if (goal && goal.corpse && isNearCorpse(goal.corpse)) this._startClaiming(Date.now());
-        else if (goal && goal.corpse) this._skipCorpse();
+        if (goal && goal.vein && this._gemInReach(goal.vein)) this._startGemMining(Date.now());
+        else if (goal && goal.corpse && isNearCorpse(goal.corpse)) this._startClaiming(Date.now());
+        else if (goal && goal.corpse && this._routeAttempts < 4) {
+            this._routeAttempts = 4;
+            this._walkToCorpse(goal.corpse);
+        } else if (goal && goal.corpse) this._skipCorpse();
         else this.setState(STATE.SCANNING_SHAFT);
     }
 
@@ -1969,6 +2038,21 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
             return;
         }
 
+        // In the air, on the run or sneaking we would plan from a block we are about to leave. On a ladder there is no ground to wait for.
+        if (!r.search) {
+            const v = getRawPlayer().getDeltaMovement();
+            const settled = isPlayerOnGround() && !Player.isSneaking() && Math.hypot(Number(v.x), Number(v.z)) < 0.03;
+            if (!settled && now - r.since < 800) return;
+            this._planRoute(r);
+        }
+        // On the way there it already comes into reach.
+        const vein = r.goal.vein;
+        if (vein && r.path && r.early && isPlayerOnGround() && this._gemInReach(vein)) {
+            this._route = null;
+            this._startGemMining(now);
+            return;
+        }
+
         if (!r.path) {
             // Spread the search over ticks so the game doesn't freeze: up to 12ms of each one.
             const sliceEnd = Date.now() + 12;
@@ -1987,10 +2071,20 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
                 }
             }
             // No steps needed means the corpse is claimable from the middle of this block, and we are off it.
-            if (found.path.length === 0 && c && !found.partial) {
+            if (found.path.length === 0 && (c || vein) && !found.partial) {
                 r.centre = true;
                 found.path.push({ x: Math.floor(Number(Player.getX())), y: Math.floor(Number(Player.getY()) + 0.5), z: Math.floor(Number(Player.getZ())), mine: [] });
-                v6Log('MineshaftMacro', 'centring at y=' + Number(Player.getY()).toFixed(2) + ' corpse y=' + c.y.toFixed(2) + ' reach=' + canClaimFrom(c) + ' los=' + hasLineOfSightToPoint(c.x, c.y + 1.1, c.z));
+                if (c) v6Log('MineshaftMacro', 'centring at y=' + Number(Player.getY()).toFixed(2) + ' corpse y=' + c.y.toFixed(2) + ' reach=' + canClaimFrom(c) + ' los=' + hasLineOfSightToPoint(c.x, c.y + 1.1, c.z));
+            }
+            if (vein && found.partial) {
+                if (found.exhausted) vein.tries = 3;
+                else vein.far = true; // looked long enough from here; the second scan gives it another chance from where we are then
+                this._gem.noWay = (this._gem.noWay || 0) + 1;
+                if (this._gem.noWay >= 5) {
+                    this._finishAndExit('gemstones_done'); // cut off from the rest: do not stand here thinking about every single one
+                    return;
+                }
+                found.path = [];
             }
             if (found.path.length === 0) {
                 this._endRoute();
@@ -2002,61 +2096,40 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
             return;
         }
 
-        const px = Number(Player.getX());
-        const py = Number(Player.getY());
-        const pz = Number(Player.getZ());
-        // Count the furthest nearby step we are standing on, so landing past one does not walk us back to it.
-        let reached = -1;
-        for (let i = r.index; i < Math.min(r.path.length, r.index + 6); i++) {
-            const n = r.path[i];
-            const radius = r.centre ? 0.15 : i === r.index ? 0.45 : 0.6;
-            const at = Math.hypot(n.x + 0.5 - px, n.z + 0.5 - pz) <= radius && Math.abs(n.y - py) <= 0.8;
-            if (at && (i === r.index || isPlayerOnGround())) reached = i;
-            if (n.mine.length > 0) break;
-        }
-        if (reached >= 0) {
-            r.index = reached + 1;
-            r.since = now;
-            r.wiggle = 0;
-        }
-        const node = r.path[r.index];
-        if (!node) {
-            // End of a partial route: more of the shaft may be loaded now, so plan again from here.
-            if (r.partial && (!c || this._routeAttempts < 3)) {
-                if (c) this._routeToCorpse(now);
-                else this._startRoute(r.goal, now);
-                if (!c && r.path.length < 4) this._endRoute();
-            } else {
-                this._endRoute();
-            }
-            return;
-        }
-        // Standing further below the next step than any jump reaches: we fell, so do not circle under it.
-        const fell = isPlayerOnGround() && node.y - py > getJumpLimits().up + 0.6;
-        if (fell || now - r.since > 6000) {
-            const from = r.index > 0 ? r.path[r.index - 1] : { x: r.start[0], y: r.start[1], z: r.start[2] };
-            this._badSteps.add([from.x, from.y, from.z].join() + '>' + [node.x, node.y, node.z].join());
-            v6Log('MineshaftMacro', 'route stuck at step ' + r.index + ' node=' + node.x + ',' + node.y + ',' + node.z + ' player=' + px.toFixed(2) + ',' + py.toFixed(2) + ',' + pz.toFixed(2) + ' ground=' + isPlayerOnGround() + ' path=' + r.path.map((n) => n.x + '/' + n.y + '/' + n.z).join(' '));
-            if (c && !this._snapshotSaved) {
-                this._snapshotSaved = true;
-                try {
-                    saveShaftSnapshot(r.start, r.target);
-                } catch (error) {
-                    v6Log('MineshaftMacro', 'snapshot failed: ' + error);
-                }
-            }
-            // Plan again from wherever we ended up before giving up on the goal.
-            if (c && this._routeAttempts < 3) this._routeToCorpse(now);
-            else this._endRoute();
-            return;
-        }
-
         const rotTok = this._leases.rotation || this.acquireRotation(52);
         const movTok = this._leases.movement || this.acquireMovement(52);
         if (!rotTok || !movTok) return;
 
-        const block = node.mine.find((b) => shaftCellAt(b[0], b[1], b[2]) === MINEABLE);
+        // Only the middle of our own block is missing: over there on tiptoe.
+        if (r.centre) {
+            const n = r.path[0];
+            if (Math.hypot(n.x + 0.5 - Number(Player.getX()), n.z + 0.5 - Number(Player.getZ())) <= 0.15 || now - r.since > 3000) {
+                this._endRoute();
+                return;
+            }
+            this._aimAt(rotTok, n.x + 0.5, n.y + 1.4, n.z + 0.5);
+            MovementController.setWalkTowards(movTok, n.x + 0.5, n.z + 0.5, { sprint: false, sneak: true, jump: false });
+            return;
+        }
+
+        if (!r.drive) {
+            r.nodes = [{ x: r.start[0], y: r.start[1], z: r.start[2], mine: [] }].concat(r.path);
+            // Asked for hundreds of times a tick, so each block is looked up once.
+            const known = new Map();
+            r.known = known;
+            const top = (x, y, z) => {
+                const k = ((x + 32768) * 65536 + z + 32768) * 1024 + y + 128;
+                let h = known.get(k);
+                if (h === undefined) known.set(k, (h = topAt(x, y, z)));
+                return h;
+            };
+            r.drive = createDrive({ path: r.nodes, top, climb: (x, y, z) => shaftCellAt(x, y, z) === CLIMB, body: r.body });
+        }
+        const node = r.nodes[r.drive.index()];
+        const block = node && isPlayerOnGround() ? node.mine.find((b) => shaftCellAt(b[0], b[1], b[2]) === MINEABLE) : null;
+        let state = 'going';
         if (block) {
+            r.known.clear(); // it is about to be gone
             const toolSlot = findMiningToolSlot();
             if (toolSlot >= 0 && Player.getHeldItemIndex() !== toolSlot) {
                 const hb = this._leases.hotbar || this.acquireHotbar(52);
@@ -2068,34 +2141,52 @@ class GlaciteMineshaftMacroModule extends ModuleBase {
                 r.mining = block.join();
                 r.since = now;
             }
+            if (now - r.since > 6000) state = 'stuck'; // it does not break
+        } else {
+            const player = getRawPlayer();
+            const v = player.getDeltaMovement();
+            const step = r.drive.tick({
+                x: Number(Player.getX()),
+                y: Number(Player.getY()),
+                z: Number(Player.getZ()),
+                vx: Number(v.x),
+                vy: Number(v.y),
+                vz: Number(v.z),
+                yaw: Number(Player.getYaw()),
+                ground: isPlayerOnGround(),
+            });
+            state = step.state;
+            RotationController.updateAngles(rotTok, step.yaw, step.pitch, { speed: BaseProfile.getRotationSpeed() * 1.4, glide: 18, continuous: true });
+            MovementController.setKeys(movTok, Object.assign({ leftclick: false }, step.keys));
+        }
+        if (state === 'going') return;
+
+        if (state === 'done') {
+            // End of a partial route: more of the shaft may be loaded now, so plan again from here.
+            if (r.partial && (!c || this._routeAttempts < 3)) {
+                if (c) this._routeToCorpse(now);
+                else if (r.path.length < 4) this._endRoute();
+                else this._startRoute(r.goal, now);
+            } else {
+                this._endRoute();
+            }
             return;
         }
 
-        if (!isPlayerOnGround() && getJumpLimits().level > 0) {
-            this._aimAt(rotTok, node.x + 0.5, node.y + 1.4, node.z + 0.5);
-            MovementController.setKey(movTok, 'leftclick', false);
-            // Still under the ledge: keep pushing into it so we carry over the top. Braking here drops us back.
-            if (py < node.y - 0.1) MovementController.setWalkTowards(movTok, node.x + 0.5, node.z + 0.5, { sprint: false, sneak: false, jump: true });
-            else MovementController.setAirSteer(movTok, node.x + 0.5, node.z + 0.5);
-            return;
+        const from = r.nodes[r.drive.index() - 1];
+        this._badSteps.add([from.x, from.y, from.z].join() + '>' + [node.x, node.y, node.z].join());
+        v6Log('MineshaftMacro', 'route ' + state + ' at step ' + r.drive.index() + ' node=' + node.x + ',' + node.y + ',' + node.z + ' player=' + [Player.getX(), Player.getY(), Player.getZ()].map((n) => Number(n).toFixed(2)) + ' body=' + JSON.stringify(r.body) + ' path=' + r.nodes.map((n) => n.x + '/' + n.y + '/' + n.z).join(' '));
+        if (c && !this._snapshotSaved) {
+            this._snapshotSaved = true;
+            try {
+                saveShaftSnapshot(r.start, r.target);
+            } catch (error) {
+                v6Log('MineshaftMacro', 'snapshot failed: ' + error);
+            }
         }
-
-        // A second without reaching the next step: wriggle, differently each time.
-        // Only from the ground: wriggling mid-jump is what threw jumps away.
-        if (r.wiggleTicks === 0 && isPlayerOnGround() && now - r.since > 1500 * (r.wiggle + 1)) {
-            r.wiggle++;
-            r.wiggleTicks = 8;
-            r.keys = unstickKeys(r.wiggle, Number(Player.getYaw()), px, py, pz);
-        }
-        if (r.wiggleTicks > 0) {
-            r.wiggleTicks--;
-            MovementController.setKeys(movTok, Object.assign({ leftclick: false }, r.keys));
-            return;
-        }
-
-        this._aimAt(rotTok, node.x + 0.5, node.y + 1.4, node.z + 0.5);
-        MovementController.setKey(movTok, 'leftclick', false);
-        MovementController.setWalkTowards(movTok, node.x + 0.5, node.z + 0.5, { sprint: false, sneak: !!r.centre, jump: node.y > py + 0.5 && isPlayerOnGround() });
+        // Plan again from wherever we ended up before giving up on the goal.
+        if (c && this._routeAttempts < 3) this._routeToCorpse(now);
+        else this._endRoute();
     }
 
     // Couldn't get it from here: explore toward it and try again from somewhere else.

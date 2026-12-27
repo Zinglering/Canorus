@@ -11,7 +11,7 @@ import { Screen } from './Screen';
 import { FontSizes, RADIUS, THEME, blend, cut, drawCircle, drawRound, drawText, emitTooltip, getTextWidth } from './UiTheme';
 
 const BODY = FontSizes.BODY;
-const ORDER = ['Mining', 'Farming', 'Foraging', 'Combat', 'Bazaar', 'Skills', 'Rift', 'Party Games', 'Murder Mystery', 'Utilities', 'Other'];
+const ORDER = ['Mining', 'Farming', 'Foraging', 'Combat', 'Bazaar', 'Skills', 'Rift', 'Party Games', 'Murder Mystery', 'Utilities', 'Quality of Life', 'Other'];
 const CARD = 40;
 
 class LauncherScreen extends Screen {

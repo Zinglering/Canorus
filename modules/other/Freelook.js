@@ -8,7 +8,7 @@ class FreelookModule extends ModuleBase {
     constructor() {
         super({
             name: 'Freelook',
-            subcategory: 'Visuals',
+            subcategory: 'Quality of Life',
             description: 'Look around independently while the camera stays with your player.',
             tooltip: 'Client-side third-person freelook with automatic perspective restore.',
             theme: '#5fb0ff',

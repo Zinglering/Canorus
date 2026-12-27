@@ -1,12 +1,22 @@
 // Tracked registry for CTJS triggers, Render2D/Render3D handles, SkyblockEvents,
 // centralized guiKey dispatch, and single-writer KeybindStore.
 
-import { getChatEventText, isWorldReady, sanitizeKeybindCategory } from './Compat';
+import { InputConstants, getChatEventText, getMinecraft, isWorldReady, sanitizeKeybindCategory } from './Compat';
 import { cancelTasksByOwner, createPacketInbox } from './Concurrency';
 
 // 1. Single-writer KeybindStore (eliminates keybinds.json race on gameUnload)
 const KEYBIND_FOLDER = 'CanorusConfig';
 const KEYBIND_FILE = 'keybinds.json';
+
+function bindMouse(title, name) {
+    const mappings = getMinecraft().options.keyMappings;
+    for (let i = 0; i < mappings.length; i++) {
+        if (String(mappings[i].getName()) !== title) continue;
+        mappings[i].setKey(InputConstants.getKey(name));
+        net.minecraft.client.KeyMapping.resetMapping();
+        return;
+    }
+}
 
 class KeybindStoreImpl {
     constructor() {
@@ -34,6 +44,7 @@ class KeybindStoreImpl {
             typeof this._savedMap[title] === 'number' ? this._savedMap[title] : defaultKeyCode ?? Keyboard.KEY_NONE;
         const safeCategory = sanitizeKeybindCategory(category);
         const kb = new KeyBind(title, savedCode, safeCategory);
+        if (typeof this._savedMap[title] === 'string') bindMouse(title, this._savedMap[title]);
         if (typeof onPress === 'function') {
             kb.registerKeyPress(() => {
                 try {
@@ -58,7 +69,9 @@ class KeybindStoreImpl {
         for (let i = 0; i < this._registered.length; i++) {
             const entry = this._registered[i];
             try {
-                this._savedMap[entry.title] = entry.keybind.getKeyCode();
+                // A mouse button by its name, as its number would be read as a key.
+                const name = String(entry.keybind.getDescription());
+                this._savedMap[entry.title] = name.startsWith('key.mouse') ? name : entry.keybind.getKeyCode();
             } catch (error) {}
         }
         try {

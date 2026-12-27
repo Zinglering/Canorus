@@ -1,7 +1,6 @@
 // V6 Block Picker Settings: global default block-selection algorithm, aim-point mode,
 // scoring weights, LOS/feet guards, and Rust acceleration toggle.
 
-import { BaseProfile } from '../../config/BaseProfile';
 import { ModuleBase } from '../../core/Lifecycle';
 import { AIM_POINT_MODES, BLOCK_PICK_ALGORITHMS, BlockPicker } from '../../services/BlockPicker';
 
@@ -29,15 +28,15 @@ class BlockPickerSettingsModuleImpl extends ModuleBase {
         this.addDropdown(
             'Default Aim Point',
             AIM_POINT_MODES,
-            0,
-            (_idx, label) => BlockPicker.configure({ aimPointMode: String(label || 'Block Center') }),
+            2,
+            (_idx, label) => BlockPicker.configure({ aimPointMode: String(label || 'Visible Face') }),
             'Which point on each chosen block the camera aims toward.'
         );
         this.addToggle(
             'Require Line of Sight',
             (v) => BlockPicker.configure({ requireLineOfSight: !!v }),
             'Skips blocks occluded behind solid walls using native world raycasts.',
-            false
+            true
         );
         this.addToggle(
             'Avoid Feet Support Block',
@@ -55,7 +54,7 @@ class BlockPickerSettingsModuleImpl extends ModuleBase {
             'Cluster Radius',
             1.5,
             4.5,
-            2.5,
+            2.2,
             (v) => BlockPicker.configure({ clusterRadius: Number(v) }),
             'Neighbor search radius (blocks) for Cluster Density scoring.',
             { decimals: 1 }
@@ -64,7 +63,7 @@ class BlockPickerSettingsModuleImpl extends ModuleBase {
             'Distance Weight',
             0.0,
             2.5,
-            0.45,
+            0.9,
             (v) => BlockPicker.configure({ distanceWeight: Number(v) }),
             'How strongly closer blocks are preferred over distant blocks.',
             { decimals: 2 }
@@ -73,7 +72,7 @@ class BlockPickerSettingsModuleImpl extends ModuleBase {
             'Crosshair Angle Weight',
             0.0,
             2.5,
-            0.35,
+            2.3,
             (v) => BlockPicker.configure({ angleWeight: Number(v) }),
             'How strongly blocks near your current crosshair are favored.',
             { decimals: 2 }
@@ -82,7 +81,7 @@ class BlockPickerSettingsModuleImpl extends ModuleBase {
             'Vein Continuity Bonus',
             0.0,
             8.0,
-            3.0,
+            5.0,
             (v) => BlockPicker.configure({ veinContinuityBonus: Number(v) }),
             'Score bonus for blocks adjacent to the previously picked block.',
             { decimals: 1 }
@@ -103,20 +102,6 @@ class BlockPickerSettingsModuleImpl extends ModuleBase {
             (v) => BlockPicker.configure({ maxYOffset: Number(v) }),
             'Highest Y relative to player feet allowed for block picking.'
         );
-
-        BaseProfile.onChange((preset) => {
-            if (!preset || !preset.blockPicker) return;
-            const b = preset.blockPicker;
-            BlockPicker.configure({
-                algorithm: b.algorithm,
-                aimPointMode: b.aimPointMode,
-                requireLineOfSight: b.requireLineOfSight,
-                clusterRadius: b.clusterRadius,
-                angleWeight: b.angleWeight,
-                veinContinuityBonus: b.veinContinuityBonus,
-                distanceWeight: b.distanceWeight,
-            });
-        });
     }
 }
 

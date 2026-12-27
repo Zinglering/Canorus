@@ -17,7 +17,7 @@ class AutoFusionRepeatModule extends ModuleBase {
         });
         this.bindToggleKey();
 
-        this.delayTicks = 2;
+        this.delayTicks = 6;
         this.clickTimeoutMs = 1800;
         this.clickConfirmFusion = true;
         this._cooldownTicks = 0;
@@ -27,9 +27,9 @@ class AutoFusionRepeatModule extends ModuleBase {
             'Click Delay (ticks)',
             1,
             15,
-            2,
+            6,
             (value) => {
-                this.delayTicks = Math.max(1, Math.floor(Number(value) || 2));
+                this.delayTicks = Math.max(1, Math.floor(Number(value) || 6));
             },
             'Ticks to wait after each confirmed fusion click.'
         );

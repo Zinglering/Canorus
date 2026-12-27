@@ -9,12 +9,12 @@ class InventoryWalkModule extends ModuleBase {
     constructor() {
         super({
             name: 'Inventory Walk',
-            subcategory: 'Other',
+            subcategory: 'Quality of Life',
             description: 'Lets you walk while a menu is open.',
             tooltip: 'Stops for a moment when you click, and while you type.',
             theme: '#38bdf8',
             isMacro: false,
-            autoDisableOnWorldUnload: true,
+            autoDisableOnWorldUnload: false,
             ignoreFailsafes: true,
         });
 

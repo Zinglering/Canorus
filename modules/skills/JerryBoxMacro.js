@@ -29,7 +29,7 @@ class JerryBoxModule extends ModuleBase {
         });
         this.bindToggleKey();
 
-        this.delayTicks = 3;
+        this.delayTicks = 6;
         this.autoSwapHotbar = true;
         this.stopWhenEmpty = true;
         this.guiTimeoutMs = 2500;
@@ -39,9 +39,9 @@ class JerryBoxModule extends ModuleBase {
             'Action Delay (ticks)',
             1,
             12,
-            3,
+            6,
             (v) => {
-                this.delayTicks = Math.max(1, Math.floor(Number(v) || 3));
+                this.delayTicks = Math.max(1, Math.floor(Number(v) || 6));
             },
             'Ticks between open steps.'
         );

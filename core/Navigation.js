@@ -13,6 +13,7 @@ import {
     stripFormatting
 } from './Compat';
 import { createPacketInbox, scheduleMain } from './Concurrency';
+import { createKeyPicker, wrapDeg } from '../navigation/HumanSteer';
 import { arcDirection, between, turnStyle } from './Humanize';
 
 // Generic priority lease manager shared by all single-owner controllers
@@ -200,6 +201,10 @@ function extractEntityAimPoint(entity, partialTick) {
 
 // 1. Single-owner RotationController
 const DEFAULT_ROTATION_SPEED = 400; // deg/s
+const SWING_RATE = 30; // per second: a turn of 30 degrees takes about a fifth of a second
+const SWING_SHORT = 20; // more for a short one, which takes a hand half as long
+const SWING_MAX = 60;
+const SWING_GAIN = 12000; // degrees a second, gained every second
 const DEFAULT_PRECISION = 0.15;
 const LOCK_RATE = 14; // how briskly a locked aim turns to a new block: within a few degrees after 0.3 s
 
@@ -224,17 +229,20 @@ class RotationControllerImpl {
         this._smoothPitch = 0;
         this._yawVel = 0;
         this._pitchVel = 0;
+        this._leadYaw = 0;
+        this._leadPitch = 0;
+        this._swingAt = null;
         this._initialDist = 1;
 
         this._config = {
-            curveMode: 'Overdamped Smooth',
+            curveMode: 'Variable Distance',
             speedMultiplier: 1.0,
-            maxSpeed: 1050,
-            responsiveness: 7.5,
+            maxSpeed: 1200,
+            responsiveness: 5.5,
             damping: 24.0,
-            deadzone: 0.0,
+            deadzone: 0.35,
             precision: DEFAULT_PRECISION,
-            pitchScale: 0.88,
+            pitchScale: 0.85,
             gcdQuantize: true,
             maxPitchClamp: 90,
             pauseInGui: true,
@@ -351,6 +359,7 @@ class RotationControllerImpl {
             this._request.target.yaw = yaw;
             this._request.target.pitch = clamped;
             if (options) {
+                if (options.glide !== undefined) this._request.glide = options.glide;
                 if (Number.isFinite(options.speed) && options.speed > 0) this._request.speed = this._scaled(options.speed);
                 if (Number.isFinite(options.precision) && options.precision > 0) this._request.precision = options.precision;
                 if (options.smooth !== undefined) this._request.smooth = options.smooth === true;
@@ -422,6 +431,7 @@ class RotationControllerImpl {
             this._request.target.point = vec;
             if (options) {
                 if (options.locked !== undefined) this._request.locked = options.locked === true;
+                if (options.glide !== undefined) this._request.glide = options.glide;
                 if (Number.isFinite(options.speed) && options.speed > 0) this._request.speed = this._scaled(options.speed);
                 if (Number.isFinite(options.precision) && options.precision > 0) this._request.precision = options.precision;
                 if (options.smooth !== undefined) this._request.smooth = options.smooth === true;
@@ -482,8 +492,8 @@ class RotationControllerImpl {
         const opts = options || {};
         const cfg = this._config;
         const baseSpeed = Number.isFinite(opts.speed) && opts.speed > 0 ? opts.speed : DEFAULT_ROTATION_SPEED;
-        const flowing = this._request ? this._request.locked : this._fading();
-        const moving = !!this._request || Date.now() - this._clearedAt < 100;
+        // Still turning, or let go of a moment ago by whoever aimed before: go on at that speed, a hand does not stop between two targets.
+        const moving = !!this._request || Date.now() - this._clearedAt < 200;
         this._requestId++;
         this._request = {
             id: this._requestId,
@@ -495,6 +505,7 @@ class RotationControllerImpl {
             continuous: opts.continuous === true || target.type === 'entity',
             smooth: opts.smooth !== undefined ? opts.smooth === true : cfg.curveMode !== 'Linear Constant',
             locked: opts.locked === true && target.type === 'vector',
+            glide: opts.glide > 0 ? opts.glide : 0, // follows softly at this rate per second, whatever curve is set
             curveMode: typeof opts.curveMode === 'string' && ROTATION_CURVE_MODES.includes(opts.curveMode) ? opts.curveMode : cfg.curveMode,
             responsiveness: Number.isFinite(opts.responsiveness) && opts.responsiveness > 0 ? opts.responsiveness : cfg.responsiveness,
             damping: Number.isFinite(opts.damping) && opts.damping > 0 ? opts.damping : cfg.damping,
@@ -505,8 +516,8 @@ class RotationControllerImpl {
             started: false,
         };
         Object.assign(this._request, turnStyle(cfg.humanize && !this._request.instant, this._request.speed));
-        // Into and out of a locked aim the view goes on at the speed it has, without a pause. The other curves have no speed.
-        this._request.started = !!(this._request.locked ? moving : flowing && !this._request.instant && ['Overdamped Smooth', 'Variable Distance'].includes(this._request.curveMode));
+        // The other curves have no speed to go on with.
+        this._request.started = moving && (this._request.locked || this._request.glide > 0 || (!this._request.instant && ['Overdamped Smooth', 'Variable Distance'].includes(this._request.curveMode)));
         if (!this._request.started) {
             this._yawVel = 0;
             this._pitchVel = 0;
@@ -669,6 +680,51 @@ class RotationControllerImpl {
         }
     }
 
+    // One swing of the hand: starts gently, is fastest early on, slows down into the target. A critically damped spring, so a wide turn is faster than
+    // a small one and hardly takes longer. Sideways and up run at slightly different rates each time, which bends the way there.
+    _swing(req, player, yaw, pitch, dyaw, dpitch, dist, dtSec) {
+        const tolerance = req.glide ? Math.max(req.precision, 0.5) : Math.max(req.precision, req.deadzone || 0);
+        if (dist <= tolerance && Math.hypot(this._yawVel, this._pitchVel) < 4) {
+            this._yawVel = this._pitchVel = 0;
+            this._fireComplete(req);
+            return;
+        }
+        // A block or a mob that moves across the view: go along with it, or we trail behind it for as long as it moves.
+        const last = this._swingAt;
+        this._swingAt = { id: req.id, yaw, pitch };
+        const slideYaw = last ? angleDifference(yaw, last.yaw) / dtSec : 0;
+        const slidePitch = last ? (pitch - last.pitch) / dtSec : 0;
+        const follows = req.continuous && !req.glide && req.target.type !== 'angles' && !!last && last.id === req.id && Math.hypot(slideYaw, slidePitch) < 400;
+        const blend = 1 - Math.exp(-15 * dtSec);
+        this._leadYaw = follows ? this._leadYaw + (slideYaw - this._leadYaw) * blend : 0;
+        this._leadPitch = follows ? this._leadPitch + (slidePitch - this._leadPitch) * blend : 0;
+        if (dist <= tolerance) this._initialDist = 0; // there: the next turn starts afresh
+        const base = req.glide || SWING_RATE + SWING_SHORT * Math.exp(-this._initialDist / 20);
+        const rate = Math.min(SWING_MAX, base * req.pace * Math.pow(req.speed / DEFAULT_ROTATION_SPEED, 0.75));
+        const top = Math.min(this._config.maxSpeed, req.speed * (req.glide ? 1.6 : 2.2)) * dtSec;
+        const spring = (gap, vel, r) => {
+            const push = r * gap - vel;
+            const fade = Math.exp(-r * dtSec);
+            const step = gap - (gap + push * dtSec) * fade;
+            const next = (vel + r * push * dtSec) * fade;
+            const way = Math.sign(gap);
+            // A hand needs a moment to get up to speed.
+            const fastest = Math.max(0, vel * way) + SWING_GAIN * req.pace * dtSec;
+            if (next * way > fastest) return { step: way * Math.min(top, Math.abs(step), fastest * dtSec), vel: way * Math.min(fastest, top / dtSec) };
+            const most = Math.max(-top, Math.min(top, step));
+            return { step: most, vel: most === step ? next : most / dtSec };
+        };
+        const y = spring(dyaw - this._leadYaw * dtSec, this._yawVel - this._leadYaw, rate * (1 + req.skew));
+        const p = spring(dpitch - this._leadPitch * dtSec, this._pitchVel - this._leadPitch, rate * (1 - req.skew) * Math.sqrt(this._config.pitchScale));
+        this._yawVel = y.vel + this._leadYaw;
+        this._pitchVel = p.vel + this._leadPitch;
+        this._smoothYaw += y.step + this._leadYaw * dtSec;
+        this._smoothPitch = clampPitch(this._smoothPitch + p.step + this._leadPitch * dtSec);
+        this._applyQuantized(player, this._smoothYaw, this._smoothPitch);
+        // Whoever clicks when it is done must not click while the view still flies past.
+        if (dist <= tolerance && (req.continuous || Math.hypot(this._yawVel, this._pitchVel) < rate * tolerance * 1.5)) this._fireComplete(req);
+    }
+
     _onRenderFrame() {
         const req = this._request;
         if (!req) {
@@ -679,6 +735,7 @@ class RotationControllerImpl {
         if (!isWorldReady() || (this._config.pauseInGui && Client.isInGui())) {
             this._lastFrameMs = Date.now();
             this._lock = null;
+            this._yawVel = this._pitchVel = 0; // a menu is open: afterwards from a standstill
             return;
         }
 
@@ -726,11 +783,15 @@ class RotationControllerImpl {
 
         // brief reaction before a big flick; small corrections start at once
         if (!req.started) {
-            if (dist > 15 && now - req.startedAt < req.reactMs) return;
+            if (!req.glide && dist > 15 && now - req.startedAt < req.reactMs) return;
             req.started = true;
         }
 
         const curve = req.curveMode || this._config.curveMode;
+        if (req.glide || (curve === 'Variable Distance' && !req.instant)) {
+            this._swing(req, player, targetAngles.yaw, clampedTargetPitch, dyaw, dpitch, dist, dtSec);
+            return;
+        }
         const effSpeed = Math.min(this._config.maxSpeed, req.speed * req.pace);
         const pitchScale = this._config.pitchScale || 0.88;
         const dz = req.deadzone || 0;
@@ -780,58 +841,6 @@ class RotationControllerImpl {
             if (yawStep !== 0 || pitchStep !== 0) {
                 this._smoothYaw += yawStep;
                 this._smoothPitch = clampPitch(this._smoothPitch + pitchStep);
-                this._applyQuantized(player, this._smoothYaw, this._smoothPitch);
-            }
-            const tol = Math.max(req.precision, dz);
-            if (dist <= tol || (Math.abs(dyaw) <= tol && Math.abs(dpitch) <= tol)) {
-                this._fireComplete(req);
-            }
-            return;
-        }
-
-        if (curve === 'Variable Distance') {
-            // Human Fitts's-Law curve: deg/s scales smoothly with total rotation distance (gentle on short hops, fast wrist-flick on large turns)
-            const effDyaw = Math.abs(dyaw) <= dz ? 0 : dyaw - Math.sign(dyaw) * dz;
-            const effDpitch = Math.abs(dpitch) <= dz ? 0 : dpitch - Math.sign(dpitch) * dz;
-            const effDist = Math.hypot(effDyaw, effDpitch);
-
-            const totalArc = Math.max(1, this._initialDist, effDist);
-            const distScale = 0.52 + 1.68 * Math.pow(Math.min(180, totalArc) / 180, 0.72);
-            const progress = Math.max(0, Math.min(1, 1 - effDist / totalArc));
-            // Asymmetric human flick profile: crisp accel in first 22%, smooth ease-out landing into target
-            const accel = progress < 0.22 ? 0.38 + (progress / 0.22) * 0.62 : 1.0;
-            const decel = Math.max(0.24, Math.pow(Math.max(0, 1 - progress), 0.6));
-            const peakSpeed = Math.min(this._config.maxSpeed, req.speed * req.pace * distScale);
-            const targetSpeed = effDist <= 0.001 ? 0 : peakSpeed * accel * decel;
-
-            const { x: ux, y: uy } = arcDirection(effDyaw, effDpitch, effDist, req.arc);
-            const desiredYawVel = ux * targetSpeed;
-            const desiredPitchVel = uy * targetSpeed * pitchScale;
-
-            const velAlpha = 1 - Math.exp(-Math.max(14, req.damping || 20) * dtSec);
-            this._yawVel += (desiredYawVel - this._yawVel) * velAlpha;
-            this._pitchVel += (desiredPitchVel - this._pitchVel) * velAlpha;
-
-            let yawDelta = this._yawVel * dtSec;
-            let pitchDelta = this._pitchVel * dtSec;
-            if (effDyaw === 0) {
-                yawDelta = 0;
-                this._yawVel *= Math.exp(-20 * dtSec);
-            } else if (Math.sign(yawDelta) === Math.sign(effDyaw) && Math.abs(yawDelta) > Math.abs(effDyaw)) {
-                yawDelta = effDyaw;
-                this._yawVel = 0;
-            }
-            if (effDpitch === 0) {
-                pitchDelta = 0;
-                this._pitchVel *= Math.exp(-20 * dtSec);
-            } else if (Math.sign(pitchDelta) === Math.sign(effDpitch) && Math.abs(pitchDelta) > Math.abs(effDpitch)) {
-                pitchDelta = effDpitch;
-                this._pitchVel = 0;
-            }
-
-            if (yawDelta !== 0 || pitchDelta !== 0) {
-                this._smoothYaw += yawDelta;
-                this._smoothPitch = clampPitch(this._smoothPitch + pitchDelta);
                 this._applyQuantized(player, this._smoothYaw, this._smoothPitch);
             }
             const tol = Math.max(req.precision, dz);
@@ -917,6 +926,7 @@ class MovementControllerImpl {
         this._heldKeys = {};
         this._lastLeftClickMs = 0;
         this._lastRightClickMs = 0;
+        this._airKeys = createKeyPicker();
         this._lease = createLeaseManager('movement', () => {
             this._releaseAllKeys();
         });
@@ -1056,6 +1066,7 @@ class MovementControllerImpl {
     }
 
     // Under Jump Boost the momentum carries far past a step, so steer by where the drift will end (call every airborne tick).
+    // Small misses are left alone, and once it steers it goes on until the landing fits: that is a held key, not a row of taps.
     setAirSteer(token, targetX, targetZ) {
         const x = Number(Player.getX());
         const z = Number(Player.getZ());
@@ -1063,9 +1074,11 @@ class MovementControllerImpl {
         const last = this._airLast && now - this._airLast.t < 150 ? this._airLast : null;
         const ex = targetX - x - (last ? (x - last.x) * 6 : 0);
         const ez = targetZ - z - (last ? (z - last.z) * 6 : 0);
-        this._airLast = { x, z, t: now };
-        if (Math.hypot(ex, ez) < 0.3) return this.setKeys(token, { w: false, a: false, s: false, d: false, space: false, sprint: false, shift: false });
-        return this.setWalkTowards(token, x + ex, z + ez, { jump: false, sprint: false, sneak: false });
+        const miss = Math.hypot(ex, ez);
+        const steering = miss > (last && last.steering ? 0.2 : 0.45);
+        this._airLast = { x, z, t: now, steering };
+        const keys = steering ? this._airKeys.pick(now, wrapDeg(-Math.atan2(ex, ez) * (180 / Math.PI) - Number(Player.getYaw())), false) : { w: false, a: false, s: false, d: false };
+        return this.setKeys(token, Object.assign({ space: false, sprint: false, shift: false }, keys));
     }
 
     leftClick(token) {

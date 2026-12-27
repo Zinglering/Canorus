@@ -1,7 +1,6 @@
 // The main menu (Right-Shift or /canorus): categories, the modules of one of them, and the settings of one module. Home and Appearance take the
 // whole width.
 
-import { BaseProfile, PACING_PRESETS, PRESET_ORDER } from '../config/BaseProfile';
 import { ConfigStore } from '../config/ConfigStore';
 import { scheduleTicks } from '../core/Concurrency';
 import { MacroCoordinator } from '../core/Lifecycle';
@@ -43,7 +42,7 @@ import {
 } from './UiTheme';
 
 const BODY = FontSizes.BODY;
-const ORDER = ['Mining', 'Farming', 'Foraging', 'Combat', 'Bazaar', 'Skills', 'Rift', 'Party Games', 'Murder Mystery', 'Utilities', 'Visuals', 'Other'];
+const ORDER = ['Mining', 'Farming', 'Foraging', 'Combat', 'Bazaar', 'Skills', 'Rift', 'Party Games', 'Murder Mystery', 'Utilities', 'Quality of Life', 'Visuals', 'Other'];
 const ROW = 25;
 const GAP = 16;
 
@@ -114,7 +113,7 @@ class MainScreen extends Screen {
 
     onOpen() {
         this.binding = null;
-        this.clearWidgetCache(); // profiles, commands and the setup change settings too
+        this.clearWidgetCache(); // commands and the setup change settings too
     }
 
     onClose() {
@@ -341,21 +340,6 @@ class MainScreen extends Screen {
         let y = this.list('home', { x: r.x + 6, y: r.y, width: r.width - 10, height: r.height - 8 }, this.homeHeight || 0);
         const top = y;
         y = this._now(running, x, y, w) + 24;
-
-        this._heading('Profile', '', x, y);
-        const label = (id) => PACING_PRESETS[id].label;
-        const active = BaseProfile.getPresetId();
-        y = this.tabs(x - 9, y + 11, PRESET_ORDER.map(label), label(active), (name) => {
-            const id = PRESET_ORDER.find((p) => label(p) === name);
-            BaseProfile.setPreset(id);
-            this.clearWidgetCache();
-            showNotification('Profile applied', name + ' now applies to turning, mining, walking and commissions.', 'SUCCESS', 3000);
-        }, w + 9) + 13;
-        // What the one under the mouse would be like, or else the one in use.
-        const p = PACING_PRESETS[PRESET_ORDER.find((id) => label(id) === this.hoverTab) || active];
-        const about = wrap(p.description, Math.min(w, 420), BODY).slice(0, 2);
-        for (let i = 0; i < 2; i++) if (about[i]) drawText(about[i], x, y + i * 12, BODY, THEME.muted);
-        y += 40;
 
         this._heading('Quick settings', '', x, y);
         y += 12;

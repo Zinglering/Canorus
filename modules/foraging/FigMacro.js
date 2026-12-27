@@ -32,7 +32,7 @@ const SWEEP = 13; // logs one hit takes, one every two ticks
 const HIT_TICKS = 5; // how long the crosshair has to stay on a log to break it
 const LOOK_FROM = 9; // this close the eyes go from the way ahead to the tree
 const STEP_IN = 3; // the last blocks, sneaking
-const WAY_TURN = 0.74; // how fast the view turns on the way, against at the tree. Any faster looks hectic and gains nothing.
+const TREE_TURN = 1.35; // how fast the view turns at a tree, against on the way. Slower cuts fewer trees; as fast on the way looks hectic and gains nothing.
 const CALM = 2.9; // no looking at a log closer than this while running past it, or the view whips round
 // How the next log is chosen, tried out in tools/figlab
 const TURN_COST = 0.06; // ticks a degree of turning counts as
@@ -359,7 +359,7 @@ class FigMacroModule extends ModuleBase {
         this._way.forEach((p) => (p.room = roomAt(p, this._stand)));
         this._trip(
             'WALKING',
-            () => PathfinderService.findPath(this._pfToken, [this._tree.floor], { path: way ? way.map(point) : null, arrivalRadius: 0.9, rotationSpeed: BaseProfile.getRotationSpeed() * WAY_TURN, sprint: this.sprint, blink: false, searchTimeoutMs: 3000, maxRecalculations: 2 }),
+            () => PathfinderService.findPath(this._pfToken, [this._tree.floor], { path: way ? way.map(point) : null, arrivalRadius: 0.9, rotationSpeed: BaseProfile.getRotationSpeed(), sprint: this.sprint, blink: false, searchTimeoutMs: 3000, maxRecalculations: 2 }),
             (ok) => {
                 if (ok) this.setState('CHOPPING');
                 else if (this.useWarp) this._warp();
@@ -564,14 +564,14 @@ class FigMacroModule extends ModuleBase {
         if (!move || !look) return;
         if (this._target) {
             if (this._moving) PathfinderService.setRotate(this._pfToken, false);
-            RotationController.updateVector(look, this._target.at, { speed: BaseProfile.getRotationSpeed(), smooth: true, continuous: true, locked: true });
+            RotationController.updateVector(look, this._target.at, { speed: BaseProfile.getRotationSpeed() * TREE_TURN, smooth: true, continuous: true, locked: true });
             this._aim = this._target.log;
             if (!this._hitAt && this._slice === SLICES && rangeTo(me, this._target.at, this._target.log) < this.reach) this._hitAt = this._progressAt = now;
         } else if (this._tree.regrownAt > now) {
             // Waiting for it to grow back: eyes on where it is coming up.
             if (this._moving) PathfinderService.setRotate(this._pfToken, false);
             const trunk = this._tree.logs[0];
-            RotationController.updateVector(look, { x: trunk.x + 0.5, y: this._stand.y + 3, z: trunk.z + 0.5 }, { speed: BaseProfile.getRotationSpeed(), smooth: true, continuous: true });
+            RotationController.updateVector(look, { x: trunk.x + 0.5, y: this._stand.y + 3, z: trunk.z + 0.5 }, { speed: BaseProfile.getRotationSpeed() * TREE_TURN, glide: 13, continuous: true });
         }
         // Until we are there only with the crosshair on a log. It comes past plants on the way, and one we are about to step on
         // would break on our side only: we run through it, and the server puts us back.

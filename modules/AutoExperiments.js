@@ -59,7 +59,7 @@ class AutoExperimentsModule extends ModuleBase {
             autoDisableOnWorldUnload: true,
         });
 
-        this.actionDelay = 250;
+        this.actionDelay = 400;
         this.serumCountValue = 0;
         this.getMaxXpEnabled = false;
         this.automaticSuperpairs = true;
@@ -70,9 +70,9 @@ class AutoExperimentsModule extends ModuleBase {
             'Action Delay (ms)',
             100,
             1000,
-            250,
+            400,
             (value) => {
-                this.actionDelay = Math.max(100, Math.floor(Number(value) || 250));
+                this.actionDelay = Math.max(100, Math.floor(Number(value) || 400));
             },
             'Minimum delay between experiment table clicks.'
         );

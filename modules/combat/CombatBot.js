@@ -19,6 +19,7 @@ import {
 } from '../../core/Compat';
 import { ModuleBase, v6Log } from '../../core/Lifecycle';
 import { HotbarController, MovementController, RotationController, clampPitch, normalizeAngle } from '../../core/Navigation';
+import { createKeyPicker } from '../../navigation/HumanSteer';
 import { PathfinderService, unstickKeys } from '../../navigation/PathfinderService';
 import { snag } from '../../navigation/SnagWatch';
 import { ComputeBridge } from '../../services/ComputeBridge';
@@ -383,6 +384,8 @@ function findFallbackWeaponSlot() {
     return -1;
 }
 
+const walkKeys = createKeyPicker();
+
 export class CombatBotBase extends ModuleBase {
     constructor(options) {
         const cfg = options || {};
@@ -406,7 +409,7 @@ export class CombatBotBase extends ModuleBase {
         this.attackRange = Number.isFinite(cfg.defaultAttackRange) ? cfg.defaultAttackRange : 4.0;
         this.searchRadius = Number.isFinite(cfg.defaultSearchRadius) ? cfg.defaultSearchRadius : 64;
         this.aimHoldTicks = MIN_AIM_HOLD_TICKS;
-        this.attackCooldownMs = 150;
+        this.attackCooldownMs = 200;
         this.meleeCps = 6.5;
         this.rangedStandoff = 1.8;
         this.rangedSnapMult = 1.55;
@@ -528,7 +531,7 @@ export class CombatBotBase extends ModuleBase {
             600,
             this.attackCooldownMs,
             (v) => {
-                this.attackCooldownMs = Math.max(80, Math.min(600, Number(v) || 150));
+                this.attackCooldownMs = Math.max(80, Math.min(600, Number(v) || 200));
             },
             'Minimum milliseconds between ranged ability right-clicks.'
         );
@@ -1868,8 +1871,7 @@ export class CombatBotBase extends ModuleBase {
         if (out) return MovementController.setKeys(movTok, out);
         const yaw = Number(Player.getYaw());
         const rel = ((((-Math.atan2(x - px, z - pz) * 180) / Math.PI - yaw) % 360) + 540) % 360 - 180;
-        const side = Math.abs(rel);
-        const wanted = { w: side <= 67.5, s: side >= 112.5, a: rel <= -22.5 && rel >= -157.5, d: rel >= 22.5 && rel <= 157.5 };
+        const wanted = walkKeys.pick(now, rel, false);
         snag.note(now, px, pz, wanted);
         if (snag.isStuck(now)) {
             const count = snag.attempt(now, px, pz);
@@ -1882,8 +1884,7 @@ export class CombatBotBase extends ModuleBase {
             }
             return true;
         }
-        const keys = snag.steady(now, wanted);
-        return MovementController.setKeys(movTok, Object.assign({}, keys, { space: !!opts.jump, sprint: !!opts.sprint && keys.w, shift: !!opts.sneak }));
+        return MovementController.setKeys(movTok, Object.assign({}, wanted, { space: !!opts.jump, sprint: !!opts.sprint && wanted.w, shift: !!opts.sneak }));
     }
 
     _tryMeleeClick(now) {

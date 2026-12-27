@@ -32,7 +32,7 @@ class MobHiderModule extends ModuleBase {
             if (entity && this._shouldHide(entity.getName?.())) cancel(event);
         });
         this.on('spawnParticle', (particle, event) => {
-            if (this.hideThysts && particle && particle instanceof PortalParticle) cancel(event);
+            if (this.hideThysts && particle && particle.toMC() instanceof PortalParticle) cancel(event);
         });
         this.on('playerInteract', (_action, _pos, event) => {
             const target = Player.lookingAt();

@@ -1,6 +1,5 @@
 // V6 entry point: boots core foundation, diagnostic commands, and ported modules.
 
-import { BaseProfile, PACING_PRESETS } from './config/BaseProfile';
 import './config/ConfigStore';
 import { MC_VERSION, ServerboundCommandSuggestionPacket, getCommandSuggestionText, isWorldReady } from './core/Compat';
 import './core/Concurrency';
@@ -65,6 +64,13 @@ import './modules/other/PathfinderSettingsModule';
 import './modules/other/RatMacro';
 import './modules/other/RotationSettingsModule';
 import './modules/other/VoidgloomHelper';
+import './modules/qol/AutoSprint';
+import './modules/qol/ChatWaypoints';
+import './modules/qol/ClearView';
+import './modules/qol/CommandKeys';
+import './modules/qol/KeepCursor';
+import './modules/qol/PartyCommands';
+import './modules/qol/SlotLock';
 import './modules/rift/AgaricusCapTriggerbot';
 import './modules/rift/LivingMetalNuker';
 import './modules/rift/ScribeNuker';
@@ -77,6 +83,7 @@ import './modules/visuals/GlowingMushroomESP';
 import './modules/visuals/HUD';
 import './modules/visuals/MobHider';
 import './modules/visuals/MotionBlur';
+import './modules/visuals/Perspective';
 import './modules/visuals/PestESP';
 import './modules/visuals/ProfileHider';
 import './modules/visuals/RatESP';
@@ -108,9 +115,6 @@ import './ui/TextInput';
 import './ui/Toggle';
 import { V6Gui } from './ui/CanorusGui';
 import './utils/RaytraceBlocks';
-
-// Wire live module resolver so Playstyle Profiles immediately update in-memory module settings + GUI descriptors
-BaseProfile.registerModuleResolver((name) => MacroCoordinator.get(name));
 
 const entryResources = createResourceTracker('OSSMEntry');
 
@@ -299,18 +303,6 @@ function handleOssmCommand(subcmd, arg1, arg2, arg3) {
     }
     if (cmd === 'stop') {
         stopAllOssm('/oss stop');
-        return;
-    }
-    if (cmd === 'profile' || cmd === 'preset') {
-        const key = String(arg1 || '').toLowerCase();
-        if (!key || !BaseProfile.setPreset(key)) {
-            ChatLib.chat('&6[Canorus] &eUsage: /oss profile <' + Object.keys(PACING_PRESETS).join('|') + '>');
-            return;
-        }
-        V6Gui.clearWidgetCache();
-        const preset = BaseProfile.getPreset();
-        ChatLib.chat('&6[Canorus] &aApplied profile &f' + preset.label + ' &7(' + preset.tagline + ')');
-        showNotification('Profile Applied', preset.label + ' — ' + preset.tagline, 'SUCCESS', 3000);
         return;
     }
     if (cmd === 'toggle' || cmd === 't') {
@@ -595,7 +587,6 @@ const OSS_TAB_COMPLETIONS = [
     'importv5',
     'start',
     'flips',
-    'profile',
     'toggle',
     'stop',
     'streamer',

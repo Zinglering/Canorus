@@ -6,7 +6,7 @@ const Items = safeJavaType('net.minecraft.world.item.Items');
 const ItemStack = safeJavaType('net.minecraft.world.item.ItemStack');
 const NAMES = {
     Home: 'COMPASS', Mining: 'DIAMOND_PICKAXE', Farming: 'WHEAT', Foraging: 'OAK_SAPLING', Combat: 'IRON_SWORD', Bazaar: 'GOLD_INGOT', Skills: 'EXPERIENCE_BOTTLE',
-    Rift: 'AMETHYST_SHARD', 'Party Games': 'FIREWORK_ROCKET', 'Murder Mystery': 'BOW', Utilities: 'REDSTONE', Visuals: 'ENDER_EYE', Other: 'BOOK', Appearance: 'PAINTING',
+    Rift: 'AMETHYST_SHARD', 'Party Games': 'FIREWORK_ROCKET', 'Murder Mystery': 'BOW', Utilities: 'REDSTONE', Visuals: 'ENDER_EYE', 'Quality of Life': 'FEATHER', Other: 'BOOK', Appearance: 'PAINTING',
 };
 const made = {};
 
