@@ -1,0 +1,18 @@
+# Notes and plans
+*.md
+
+# The Rust helper has its own repo: https://github.com/brennenx/canorus-compute
+native/
+
+# Written by the module while playing
+dumps/
+fig_protected.json
+data/glacite_map.bin
+CanorusConfig/
+*.log
+*.db
+*.db-*
+
+# Not part of the module: tests, build scripts and the flip server
+tools/
+flipapi/

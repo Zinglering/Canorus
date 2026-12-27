@@ -1,0 +1,7 @@
+{
+    "name": "Canorus",
+    "creator": "Canorus",
+    "description": "Canorus modular SkyBlock automation suite for Minecraft 26.2 ChatTriggers",
+    "version": "1.0.0",
+    "entry": "index.js"
+}
