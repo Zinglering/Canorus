@@ -22,6 +22,7 @@ import {
     OPT_MODES,
     PERKS_BY_ID,
     PRIORITIES,
+    getNextLevelCost,
     getPerkActivityScore,
     getSubchoicesForActivity,
 } from './HotmData';
@@ -246,9 +247,28 @@ function parseHotmMenuState(snapshot, prevState) {
     return state;
 }
 
-// Build a 2-phase leveling schedule per powder pool:
-// Phase A: Round-robin 10x Shift-Click passes (fast!) so all perks rise evenly toward their target.
-// Phase B: Weighted drip-fill (top-priority perks get 2 clicks, others 1 click per cycle) for the final 1-9 levels.
+// Inspect a perk's lore to see how Hypixel labels the +10 bulk upgrade button (Shift-Click vs Right-Click).
+function detectBulkClickMode(stack) {
+    if (!stack) return { shift: true, button: 'LEFT' };
+    const lore = getItemLore(stack).map((l) => stripFormatting(l).toLowerCase());
+    for (let i = 0; i < lore.length; i++) {
+        const line = lore[i];
+        if (!line.includes('10')) continue;
+        if (line.includes('right-click') || line.includes('right click')) {
+            return { shift: line.includes('shift'), button: 'RIGHT' };
+        }
+        if (line.includes('shift')) {
+            return { shift: true, button: 'LEFT' };
+        }
+    }
+    return { shift: true, button: 'LEFT' };
+}
+
+// Build a balanced 2-phase leveling schedule per powder pool:
+// Phase A (Fast 10x Bulk): Round-robin +10 bulk upgrades weighted by perk importance
+//   (top-priority perks get 2x (+10) per round, others 1x (+10) per round) so all perks
+//   rise evenly AND fast using the 10x button.
+// Phase B (Weighted Drip-Fill): Remaining 1-9 levels per perk are drip-filled evenly by importance.
 function buildLevelSchedule(plan) {
     const steps = [];
     const pools = ['mithril', 'gemstone', 'glacite'];
@@ -270,38 +290,164 @@ function buildLevelSchedule(plan) {
             .sort((a, b) => b.score - a.score);
 
         if (entries.length === 0) continue;
+        const topCutoff = Math.max(1, Math.ceil(entries.length / 3));
 
-        // Phase A: Round-robin +10 Shift-Click chunks until every perk is within < 10 levels of target
+        // Phase A: Balanced weighted round-robin 10x bulk passes
         let anyBulk = true;
         while (anyBulk) {
             anyBulk = false;
+            const roundSteps = [];
             for (let i = 0; i < entries.length; i++) {
                 const e = entries[i];
-                if (e.target - e.simLvl >= 10) {
-                    const nextGoal = Math.min(e.target, e.simLvl + 10);
-                    steps.push({ id: e.id, pool, shift: true, goalLvl: nextGoal });
-                    e.simLvl = nextGoal;
-                    anyBulk = true;
+                const chunks = i < topCutoff ? 2 : 1;
+                for (let c = 0; c < chunks; c++) {
+                    if (e.target - e.simLvl >= 10) {
+                        const nextGoal = Math.min(e.target, e.simLvl + 10);
+                        roundSteps.push({ id: e.id, tier: e.perk.tier, pool, bulk10: true, goalLvl: nextGoal });
+                        e.simLvl = nextGoal;
+                        anyBulk = true;
+                    }
                 }
             }
+            // Sort each round by tier ascending to minimize unnecessary scrolling while keeping balanced distribution
+            roundSteps.sort((a, b) => a.tier - b.tier);
+            for (let k = 0; k < roundSteps.length; k++) steps.push(roundSteps[k]);
         }
 
-        // Phase B: Weighted drip-fill for remaining 1-9 levels (top third gets weight 2, rest weight 1)
-        const topCutoff = Math.max(1, Math.ceil(entries.length / 3));
+        // Phase B: Weighted drip-fill for remaining 1-9 levels
         let anyDrip = true;
         while (anyDrip) {
             anyDrip = false;
+            const roundSteps = [];
             for (let i = 0; i < entries.length; i++) {
                 const e = entries[i];
                 const weight = i < topCutoff ? 2 : 1;
                 for (let w = 0; w < weight; w++) {
                     if (e.simLvl < e.target) {
                         e.simLvl += 1;
-                        steps.push({ id: e.id, pool, shift: false, goalLvl: e.simLvl });
+                        roundSteps.push({ id: e.id, tier: e.perk.tier, pool, bulk10: false, goalLvl: e.simLvl });
                         anyDrip = true;
                     }
                 }
             }
+            roundSteps.sort((a, b) => a.tier - b.tier);
+            for (let k = 0; k < roundSteps.length; k++) steps.push(roundSteps[k]);
+        }
+    }
+
+    return steps;
+}
+
+// Build residual top-up steps using the real live unspent powder read from the HOTM icon.
+// Only spends residual powder on high-value perks (score >= 45) for the chosen activity/sub-choice,
+// never wasting leftover powder on low-value bridge perks.
+function buildResidualTopupSteps(plan, currentLevels, liveUnspentPowder, exhaustedPools) {
+    const pools = ['mithril', 'gemstone', 'glacite'];
+    const extraLevels = {};
+    const simLevels = Object.assign({}, currentLevels);
+
+    for (let pi = 0; pi < pools.length; pi++) {
+        const pool = pools[pi];
+        if (exhaustedPools[pool]) continue;
+        let rem = Math.max(0, Math.floor(liveUnspentPowder[pool] || 0));
+        if (rem <= 0) continue;
+
+        const candidates = plan.unlockOrder
+            .filter((id) => {
+                const p = PERKS_BY_ID[id];
+                if (!p || id === COTM_ID || p.powder !== pool || p.max <= 1) return false;
+                // Only invest residual powder in genuinely valuable perks for this build (skip low-value bridges)
+                return getPerkActivityScore(id, plan.activity, plan.priority) >= 45;
+            })
+            .map((id) => ({
+                id,
+                perk: PERKS_BY_ID[id],
+                score: getPerkActivityScore(id, plan.activity, plan.priority),
+                perLvl: getPerkActivityScore(id, plan.activity, plan.priority) / Math.max(1, PERKS_BY_ID[id].max),
+            }));
+
+        if (candidates.length === 0) continue;
+
+        let guard = 0;
+        while (guard++ < 500) {
+            let best = null;
+            let bestRatio = -1;
+            let bestCost = 0;
+            for (let i = 0; i < candidates.length; i++) {
+                const c = candidates[i];
+                const cur = simLevels[c.id] || 1;
+                if (cur >= c.perk.max) continue;
+                const cost = getNextLevelCost(c.perk, cur + 1);
+                if (cost <= 0 || cost > rem) continue;
+                const ratio = c.perLvl / cost;
+                if (ratio > bestRatio) {
+                    bestRatio = ratio;
+                    best = c;
+                    bestCost = cost;
+                }
+            }
+            if (!best) break;
+            simLevels[best.id] = (simLevels[best.id] || 1) + 1;
+            extraLevels[best.id] = simLevels[best.id];
+            rem -= bestCost;
+        }
+    }
+
+    const extraIds = Object.keys(extraLevels);
+    if (extraIds.length === 0) return [];
+
+    // Convert extra levels into 10x bulk + weighted drip steps starting from currentLevels
+    const steps = [];
+    for (let pi = 0; pi < pools.length; pi++) {
+        const pool = pools[pi];
+        const entries = extraIds
+            .filter((id) => PERKS_BY_ID[id] && PERKS_BY_ID[id].powder === pool)
+            .map((id) => ({
+                id,
+                perk: PERKS_BY_ID[id],
+                score: getPerkActivityScore(id, plan.activity, plan.priority),
+                simLvl: currentLevels[id] || 1,
+                target: extraLevels[id],
+            }))
+            .sort((a, b) => b.score - a.score);
+
+        if (entries.length === 0) continue;
+        const topCutoff = Math.max(1, Math.ceil(entries.length / 3));
+
+        let anyBulk = true;
+        while (anyBulk) {
+            anyBulk = false;
+            const roundSteps = [];
+            for (let i = 0; i < entries.length; i++) {
+                const e = entries[i];
+                if (e.target - e.simLvl >= 10) {
+                    const nextGoal = Math.min(e.target, e.simLvl + 10);
+                    roundSteps.push({ id: e.id, tier: e.perk.tier, pool, bulk10: true, goalLvl: nextGoal });
+                    e.simLvl = nextGoal;
+                    anyBulk = true;
+                }
+            }
+            roundSteps.sort((a, b) => a.tier - b.tier);
+            for (let k = 0; k < roundSteps.length; k++) steps.push(roundSteps[k]);
+        }
+
+        let anyDrip = true;
+        while (anyDrip) {
+            anyDrip = false;
+            const roundSteps = [];
+            for (let i = 0; i < entries.length; i++) {
+                const e = entries[i];
+                const weight = i < topCutoff ? 2 : 1;
+                for (let w = 0; w < weight; w++) {
+                    if (e.simLvl < e.target) {
+                        e.simLvl += 1;
+                        roundSteps.push({ id: e.id, tier: e.perk.tier, pool, bulk10: false, goalLvl: e.simLvl });
+                        anyDrip = true;
+                    }
+                }
+            }
+            roundSteps.sort((a, b) => a.tier - b.tier);
+            for (let k = 0; k < roundSteps.length; k++) steps.push(roundSteps[k]);
         }
     }
 
@@ -594,6 +740,8 @@ class HotmOptimizerModule extends ModuleBase {
             unlockIdx: 0,
             levelSteps: buildLevelSchedule(plan),
             levelStepIdx: 0,
+            liveLevels: Object.assign({}, plan.levels),
+            topupPasses: 0,
             exhaustedPools: { mithril: false, gemstone: false, glacite: false },
             throttledUntil: 0,
             lastClickedKey: null,
@@ -926,9 +1074,40 @@ class HotmOptimizerModule extends ModuleBase {
             }
 
             if (ctx.levelStepIdx >= ctx.levelSteps.length) {
-                const exhausted = Object.keys(ctx.exhaustedPools).filter((k) => ctx.exhaustedPools[k]);
-                const shortMsg = exhausted.length > 0 ? ' &7(ran out of ' + exhausted.join(', ') + ' powder on final drip)' : '';
-                this.message('&aHOTM build applied & verified!' + shortMsg);
+                // Check real live unspent powder from the HOTM icon in the bottom bar for a smart residual top-up!
+                const liveState = parseHotmMenuState(snap, this.scannedState);
+                this.scannedState = liveState;
+                if (ctx.topupPasses < 2) {
+                    const topupSteps = buildResidualTopupSteps(
+                        ctx.plan,
+                        ctx.liveLevels,
+                        liveState.unspentPowder,
+                        ctx.exhaustedPools
+                    );
+                    if (topupSteps.length > 0) {
+                        ctx.topupPasses++;
+                        ctx.levelSteps = topupSteps;
+                        ctx.levelStepIdx = 0;
+                        ctx.lastClickedKey = null;
+                        ctx.retries = 0;
+                        this.message(
+                            '&bSpending residual powder on top perks &7(' +
+                            fmtNum(liveState.unspentPowder.mithril) + ' M | ' +
+                            fmtNum(liveState.unspentPowder.gemstone) + ' G | ' +
+                            fmtNum(liveState.unspentPowder.glacite) + ' Gl)...'
+                        );
+                        this._nextActionAt = now + 260;
+                        return;
+                    }
+                }
+
+                const rem = liveState.unspentPowder;
+                this.message(
+                    '&aHOTM build applied & verified! &7Leftover: &2' +
+                    fmtNum(rem.mithril) + ' M &7| &d' +
+                    fmtNum(rem.gemstone) + ' G &7| &b' +
+                    fmtNum(rem.glacite) + ' Gl'
+                );
                 this._applyState = APPLY_STATE.IDLE;
                 this._applyCtx = null;
                 return;
@@ -947,6 +1126,7 @@ class HotmOptimizerModule extends ModuleBase {
                 ctx.retries = 0;
                 return;
             }
+            if (info.level > 0) ctx.liveLevels[step.id] = info.level;
             if (info.level >= step.goalLvl) {
                 ctx.levelStepIdx++;
                 ctx.retries = 0;
@@ -955,9 +1135,9 @@ class HotmOptimizerModule extends ModuleBase {
                 return;
             }
             if (info.cannotAfford) {
-                if (step.shift && step.goalLvl - info.level >= 2) {
-                    // Can't afford 10x Shift-Click -> fall back to single-clicks for this chunk
-                    step.shift = false;
+                if (step.bulk10 && step.goalLvl - info.level >= 2) {
+                    // Can't afford 10x bulk click -> fall back to single-clicks for this chunk
+                    step.bulk10 = false;
                     ctx.retries = 0;
                 } else {
                     ctx.exhaustedPools[step.pool] = true;
@@ -967,11 +1147,12 @@ class HotmOptimizerModule extends ModuleBase {
                 }
             }
 
-            const key = step.id + ':' + info.level + ':' + (step.shift ? '10' : '1');
+            const wantBulk = step.bulk10 && step.goalLvl - info.level >= 10;
+            const key = step.id + ':' + info.level + ':' + (wantBulk ? '10' : '1');
             if (ctx.lastClickedKey === key) {
                 if (++ctx.retries > 4) {
-                    if (step.shift) {
-                        step.shift = false;
+                    if (step.bulk10) {
+                        step.bulk10 = false;
                         ctx.retries = 0;
                         ctx.lastClickedKey = null;
                     } else {
@@ -986,8 +1167,12 @@ class HotmOptimizerModule extends ModuleBase {
                 ctx.retries = 0;
             }
 
-            const useShift = step.shift && step.goalLvl - info.level >= 10;
-            Player.getContainer().click(slot, useShift, 'LEFT');
+            if (wantBulk) {
+                const mode = detectBulkClickMode(snap.items[slot]);
+                Player.getContainer().click(slot, mode.shift, mode.button);
+            } else {
+                Player.getContainer().click(slot, false, 'LEFT');
+            }
             this._nextActionAt = now + Math.max(this.clickDelayMs, 260);
         }
     }
