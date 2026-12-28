@@ -43,6 +43,7 @@ import './modules/mining/GlaciteCommissionMacro';
 import { addCustomGlaciteVein, getGlaciteVeinSummary } from './modules/mining/GlaciteData';
 import './modules/mining/GlaciteGemstoneMacro';
 import './modules/mining/GlaciteMineshaftMacro';
+import { HotmOptimizer } from './modules/mining/HotmOptimizerModule';
 import './modules/mining/MiningBot';
 import './modules/mining/NukerMacro';
 import './modules/mining/PowderMacro';
@@ -578,6 +579,10 @@ function handleOssmCommand(subcmd, arg1, arg2, arg3) {
         else AlertUtils.triggerReaction({ stopMacros: false, headline: 'CANORUS ALERT OVERLAY TEST' });
         return;
     }
+    if (cmd === 'hotm') {
+        HotmOptimizer.handleHotmSubcommand(arg1, arg2);
+        return;
+    }
     ChatLib.chat('&a[Canorus] &eUnknown command "' + cmd + '". Run &f/canorus help &efor the interactive command guide.');
 }
 
@@ -594,6 +599,7 @@ const OSS_TAB_COMPLETIONS = [
     'sell',
     'bzcleanup',
     'croesus',
+    'hotm',
     'addvein',
     'profit',
     'sacks',

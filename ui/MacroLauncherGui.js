@@ -6,7 +6,7 @@ import { KeybindStore } from '../core/Resources';
 import { hudStatus } from '../modules/visuals/HUD';
 import { showNotification } from '../services/NotificationManager';
 import { V6Gui } from './CanorusGui';
-import { categoryIcon } from './GameIcons';
+import { categoryIcon, drawHotmLogo } from './GameIcons';
 import { Screen } from './Screen';
 import { FontSizes, RADIUS, THEME, blend, cut, drawCircle, drawRound, drawText, emitTooltip, getTextWidth } from './UiTheme';
 
@@ -73,7 +73,9 @@ class LauncherScreen extends Screen {
             const over = this.over(box);
             const f = this.fade('card ' + m.name, over);
             drawRound(box.x, box.y, cw, CARD, RADIUS.CARD, blend('raised', 'hover', f));
-            this.icon(categoryIcon(m.subcategory), box.x + 12, box.y + 12);
+            if (m.name !== 'HOTM Optimizer' || !drawHotmLogo(box.x + 12, box.y + 12, 16)) {
+                this.icon(categoryIcon(m.subcategory), box.x + 12, box.y + 12);
+            }
             drawText(cut(m.name, cw - 48, FontSizes.TITLE, true), box.x + 38, box.y + 14.5, FontSizes.TITLE, THEME.text, true);
             const state = m.enabled ? 'Running, click to stop' : over ? 'Click to start' : m.subcategory || 'Other';
             drawText(cut(state, cw - 48, BODY), box.x + 38, box.y + 27, BODY, m.enabled ? THEME.success : THEME.muted);
