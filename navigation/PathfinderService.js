@@ -1236,7 +1236,8 @@ class PathfinderServiceImpl {
             const last = this._path[this._path.length - 1];
             const short = this._face && this._run.until && last && Math.hypot(last.x + 0.5 - Number(Player.getX()), last.z + 0.5 - Number(Player.getZ())) > 0.4;
             if (!short || Date.now() - this._nearSince > 500) {
-                this._handleLegCompleted('arrived');
+                // At speed, one tick can go from out of reach right onto the spot.
+                this._handleLegCompleted(this._face && this._run.until && this._run.until() ? 'in_reach' : 'arrived');
                 return;
             }
         } else this._nearSince = 0;
