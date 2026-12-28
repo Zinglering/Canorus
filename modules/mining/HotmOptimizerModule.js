@@ -246,9 +246,28 @@ function parseHotmMenuState(snapshot, prevState) {
     return state;
 }
 
-// Build a 2-phase leveling schedule per powder pool:
-// Phase A: Round-robin 10x Shift-Click passes (fast!) so all perks rise evenly toward their target.
-// Phase B: Weighted drip-fill (top-priority perks get 2 clicks, others 1 click per cycle) for the final 1-9 levels.
+// Inspect a perk's lore to see how Hypixel labels the +10 bulk upgrade button (Shift-Click vs Right-Click).
+function detectBulkClickMode(stack) {
+    if (!stack) return { shift: true, button: 'LEFT' };
+    const lore = getItemLore(stack).map((l) => stripFormatting(l).toLowerCase());
+    for (let i = 0; i < lore.length; i++) {
+        const line = lore[i];
+        if (!line.includes('10')) continue;
+        if (line.includes('right-click') || line.includes('right click')) {
+            return { shift: line.includes('shift'), button: 'RIGHT' };
+        }
+        if (line.includes('shift')) {
+            return { shift: true, button: 'LEFT' };
+        }
+    }
+    return { shift: true, button: 'LEFT' };
+}
+
+// Build a balanced 2-phase leveling schedule per powder pool:
+// Phase A (Fast 10x Bulk): Round-robin +10 bulk upgrades weighted by perk importance
+//   (top-priority perks get 2x (+10) per round, others 1x (+10) per round) so all perks
+//   rise evenly AND fast using the 10x button.
+// Phase B (Weighted Drip-Fill): Remaining 1-9 levels per perk are drip-filled evenly by importance.
 function buildLevelSchedule(plan) {
     const steps = [];
     const pools = ['mithril', 'gemstone', 'glacite'];
@@ -270,38 +289,48 @@ function buildLevelSchedule(plan) {
             .sort((a, b) => b.score - a.score);
 
         if (entries.length === 0) continue;
+        const topCutoff = Math.max(1, Math.ceil(entries.length / 3));
 
-        // Phase A: Round-robin +10 Shift-Click chunks until every perk is within < 10 levels of target
+        // Phase A: Balanced weighted round-robin 10x bulk passes
         let anyBulk = true;
         while (anyBulk) {
             anyBulk = false;
+            const roundSteps = [];
             for (let i = 0; i < entries.length; i++) {
                 const e = entries[i];
-                if (e.target - e.simLvl >= 10) {
-                    const nextGoal = Math.min(e.target, e.simLvl + 10);
-                    steps.push({ id: e.id, pool, shift: true, goalLvl: nextGoal });
-                    e.simLvl = nextGoal;
-                    anyBulk = true;
+                const chunks = i < topCutoff ? 2 : 1;
+                for (let c = 0; c < chunks; c++) {
+                    if (e.target - e.simLvl >= 10) {
+                        const nextGoal = Math.min(e.target, e.simLvl + 10);
+                        roundSteps.push({ id: e.id, tier: e.perk.tier, pool, bulk10: true, goalLvl: nextGoal });
+                        e.simLvl = nextGoal;
+                        anyBulk = true;
+                    }
                 }
             }
+            // Sort each round by tier ascending to minimize unnecessary scrolling while keeping balanced distribution
+            roundSteps.sort((a, b) => a.tier - b.tier);
+            for (let k = 0; k < roundSteps.length; k++) steps.push(roundSteps[k]);
         }
 
-        // Phase B: Weighted drip-fill for remaining 1-9 levels (top third gets weight 2, rest weight 1)
-        const topCutoff = Math.max(1, Math.ceil(entries.length / 3));
+        // Phase B: Weighted drip-fill for remaining 1-9 levels
         let anyDrip = true;
         while (anyDrip) {
             anyDrip = false;
+            const roundSteps = [];
             for (let i = 0; i < entries.length; i++) {
                 const e = entries[i];
                 const weight = i < topCutoff ? 2 : 1;
                 for (let w = 0; w < weight; w++) {
                     if (e.simLvl < e.target) {
                         e.simLvl += 1;
-                        steps.push({ id: e.id, pool, shift: false, goalLvl: e.simLvl });
+                        roundSteps.push({ id: e.id, tier: e.perk.tier, pool, bulk10: false, goalLvl: e.simLvl });
                         anyDrip = true;
                     }
                 }
             }
+            roundSteps.sort((a, b) => a.tier - b.tier);
+            for (let k = 0; k < roundSteps.length; k++) steps.push(roundSteps[k]);
         }
     }
 
@@ -955,9 +984,9 @@ class HotmOptimizerModule extends ModuleBase {
                 return;
             }
             if (info.cannotAfford) {
-                if (step.shift && step.goalLvl - info.level >= 2) {
-                    // Can't afford 10x Shift-Click -> fall back to single-clicks for this chunk
-                    step.shift = false;
+                if (step.bulk10 && step.goalLvl - info.level >= 2) {
+                    // Can't afford 10x bulk click -> fall back to single-clicks for this chunk
+                    step.bulk10 = false;
                     ctx.retries = 0;
                 } else {
                     ctx.exhaustedPools[step.pool] = true;
@@ -967,11 +996,12 @@ class HotmOptimizerModule extends ModuleBase {
                 }
             }
 
-            const key = step.id + ':' + info.level + ':' + (step.shift ? '10' : '1');
+            const wantBulk = step.bulk10 && step.goalLvl - info.level >= 10;
+            const key = step.id + ':' + info.level + ':' + (wantBulk ? '10' : '1');
             if (ctx.lastClickedKey === key) {
                 if (++ctx.retries > 4) {
-                    if (step.shift) {
-                        step.shift = false;
+                    if (step.bulk10) {
+                        step.bulk10 = false;
                         ctx.retries = 0;
                         ctx.lastClickedKey = null;
                     } else {
@@ -986,8 +1016,12 @@ class HotmOptimizerModule extends ModuleBase {
                 ctx.retries = 0;
             }
 
-            const useShift = step.shift && step.goalLvl - info.level >= 10;
-            Player.getContainer().click(slot, useShift, 'LEFT');
+            if (wantBulk) {
+                const mode = detectBulkClickMode(snap.items[slot]);
+                Player.getContainer().click(slot, mode.shift, mode.button);
+            } else {
+                Player.getContainer().click(slot, false, 'LEFT');
+            }
             this._nextActionAt = now + Math.max(this.clickDelayMs, 260);
         }
     }
